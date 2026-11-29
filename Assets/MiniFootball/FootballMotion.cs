@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace MiniFootball
 {
-    public enum FootballAction { Pass, Shoot, Tackle, Jump, SaveLeft, SaveRight, Celebrate, ThrowIn }
+    public enum FootballAction { Pass, Shoot, Tackle, Jump, SaveLeft, SaveRight, Celebrate, ThrowIn, Loft, RollLeft, RollRight, KnockOn }
 
     // The generated clip uses these exact points for its wind-up, contact and follow-through.
     public static class MotionTiming
@@ -16,6 +16,9 @@ namespace MiniFootball
             FootballAction.SaveLeft or FootballAction.SaveRight => .93f,
             FootballAction.Celebrate => 1.48f,
             FootballAction.ThrowIn => .78f,
+            FootballAction.Loft => .57f,
+            FootballAction.RollLeft or FootballAction.RollRight => .56f,
+            FootballAction.KnockOn => .43f,
             _ => .5f
         };
 
@@ -29,6 +32,9 @@ namespace MiniFootball
             FootballAction.Jump => .48f,
             FootballAction.SaveLeft or FootballAction.SaveRight => .46f,
             FootballAction.ThrowIn => .50f,
+            FootballAction.Loft => .48f,
+            FootballAction.RollLeft or FootballAction.RollRight => .44f,
+            FootballAction.KnockOn => .39f,
             _ => .50f
         };
     }
@@ -45,7 +51,9 @@ namespace MiniFootball
             Animator.StringToHash("Base Layer.Pass"), Animator.StringToHash("Base Layer.Shoot"),
             Animator.StringToHash("Base Layer.Tackle"), Animator.StringToHash("Base Layer.Jump"),
             Animator.StringToHash("Base Layer.SaveLeft"), Animator.StringToHash("Base Layer.SaveRight"),
-            Animator.StringToHash("Base Layer.Celebrate"), Animator.StringToHash("Base Layer.ThrowIn")
+            Animator.StringToHash("Base Layer.Celebrate"), Animator.StringToHash("Base Layer.ThrowIn"),
+            Animator.StringToHash("Base Layer.Loft"), Animator.StringToHash("Base Layer.RollLeft"),
+            Animator.StringToHash("Base Layer.RollRight"), Animator.StringToHash("Base Layer.KnockOn")
         };
 
         struct Plant
@@ -92,7 +100,8 @@ namespace MiniFootball
             playingAction = true;
             pendingContact = action != FootballAction.Celebrate;
             left = right = default;
-            rig.CrossFadeInFixedTime(Actions[(int)action], .065f, 0, 0);
+            float blend = action == FootballAction.Celebrate ? .15f : Mathf.Min(.09f, MotionTiming.ContactTime(action) * .33f);
+            rig.CrossFadeInFixedTime(Actions[(int)action], blend, 0, 0);
         }
 
         // Invoked by the action clip on its authored contact key.
@@ -160,6 +169,8 @@ namespace MiniFootball
                 return;
             }
 
+            float bank = Mathf.Clamp01(velocity / 6) * turn;
+            rig.bodyRotation = Quaternion.AngleAxis(-bank * 8f, transform.forward) * rig.bodyRotation;
             float cycle = Mathf.Repeat(state.normalizedTime, 1);
             FootPlant(AvatarIKGoal.LeftFoot, cycle, ref left);
             FootPlant(AvatarIKGoal.RightFoot, Mathf.Repeat(cycle + .5f, 1), ref right);

@@ -36,14 +36,15 @@ namespace MiniFootball
             public int Id, Team, Slot;
             public Transform Actor, Marker;
             public FootballMotion Motion;
-            public Footballer Record => League.Players[Id];
+            public Footballer Record;
             public float Energy = 1, Cooldown, ActionTime;
             public Vector3 Position => Actor.position;
             public Vector3 Velocity, ActionDirection;
             public FootballAction Action;
             public bool AwaitContact, SprintExhausted, SentOff;
-            public Athlete PassTarget;
-            public float KickPower, KickLift;
+            public Athlete PassTarget, ChallengeTarget;
+            public float ChallengeSpeed;
+            public float KickPower, KickLift, SideSpin;
         }
 
         enum Phase { Live, Restart, Celebration }
@@ -127,6 +128,7 @@ namespace MiniFootball
         void Dress(Athlete player, int id, bool countAppearance = true)
         {
             player.Id = id;
+            player.Record = Career.Player(season, id);
             player.Actor.name = season.Player(id);
             Color primary = TeamColor(player.Team);
             Color trim = TeamTrim(player.Team);
@@ -238,11 +240,19 @@ namespace MiniFootball
                 CancelCharge();
             }
             Athlete player = teams[0][selected];
-            if (keys.jKey.wasPressedThisFrame && CanPlay(player))
+            if ((keys.jKey.wasPressedThisFrame || keys.uKey.wasPressedThisFrame || keys.iKey.wasPressedThisFrame) && CanPlay(player))
             {
                 CancelCharge();
-                Pass(player);
+                if (phase == Phase.Restart && restartKind == RestartKind.Penalty) Shoot(player, .55f);
+                else
+                {
+                    PassType type = keys.uKey.wasPressedThisFrame ? PassType.Through :
+                        keys.iKey.wasPressedThisFrame ? PassType.Loft : PassType.Ground;
+                    Pass(player, null, type);
+                }
             }
+            if (keys.spaceKey.wasPressedThisFrame || keys.eKey.wasPressedThisFrame)
+                StartSkill(player, keys.eKey.wasPressedThisFrame);
             if (keys.kKey.wasPressedThisFrame && CanPlay(player)) { charging = true; ShotCharge = .12f; }
             if (charging && !CanPlay(player)) CancelCharge();
             if (charging && keys.kKey.isPressed) ShotCharge = Mathf.Min(1, ShotCharge + Time.deltaTime * 1.45f);
@@ -251,7 +261,7 @@ namespace MiniFootball
                 float power = ShotCharge;
                 CancelCharge();
                 if (phase == Phase.Restart && restartKind == RestartKind.ThrowIn) Pass(player);
-                else Shoot(player, power);
+                else Shoot(player, power, keys.cKey.isPressed);
             }
             if (phase == Phase.Live && keys.lKey.wasPressedThisFrame) Tackle(player);
             if (phase == Phase.Live && keys.kKey.wasPressedThisFrame && carrier == null && ball.position.y > .9f &&
@@ -279,9 +289,10 @@ namespace MiniFootball
             foreach (Athlete a in side) { a.Cooldown -= dt; a.ActionTime = Mathf.Max(0, a.ActionTime - dt); }
 
             if (phase == Phase.Restart) { TickRestart(dt); return; }
+            UpdateBallFlight(dt);
             broadcast.Record(dt);
             DeflectFastBall();
-            if (ProcessBoundary()) return;
+            if (phase != Phase.Live || ProcessBoundary()) return;
             Seconds = Mathf.Max(0, Seconds - dt);
             if (Finished) return;
             if (aiReserve >= 0 && Seconds < 75 && !AiSubUsed)
@@ -305,6 +316,7 @@ namespace MiniFootball
             foreach (Athlete[] side in teams)
             foreach (Athlete a in side)
                 if (!a.SentOff) ResolveContact(a);
+            if (phase != Phase.Live || Finished) return;
             HandleBall(dt);
             previousBall = ball.position;
         }
@@ -387,43 +399,35 @@ namespace MiniFootball
         bool CanPlay(Athlete a) => !a.AwaitContact && a.Cooldown <= 0 && (carrier == a ||
             (phase == Phase.Restart && restartReady && a == taker));
 
-        void Pass(Athlete a, Athlete recipient = null)
-        {
-            if (!CanPlay(a)) return;
-            Vector3 aim = a.Team == 0 && a.Slot == selected ? aimInput : Vector3.zero;
-            Athlete target = recipient ?? BestPass(a, aim);
-            if (target == null || target == a) return;
-            bool throwing = phase == Phase.Restart && restartKind == RestartKind.ThrowIn;
-            float distance = Vector3.Distance(target.Position, a.Position);
-            Vector3 lead = target.Position + target.Velocity * Mathf.Clamp(distance / 18, .12f, .85f);
-            Vector3 direction = Flat(lead - ball.position);
-            float error = (100 - a.Record.Passing) * .03f;
-            direction = Quaternion.AngleAxis(UnityEngine.Random.Range(-error, error), Vector3.up) * direction;
-            float lift = throwing ? 3.5f + distance * .055f : .18f;
-            QueueKick(a, throwing ? FootballAction.ThrowIn : FootballAction.Pass, direction,
-                Mathf.Clamp(5.7f + distance * .68f, 5.8f, throwing ? 16f : 20f), lift, target);
-        }
+        void Pass(Athlete a, Athlete recipient = null, PassType passType = PassType.Ground)
+            => PreparePass(a, recipient, passType);
 
-        void Shoot(Athlete a, float power01)
+        void Shoot(Athlete a, float power01, bool finesse = false)
         {
             if (!CanPlay(a)) return;
             float power = Mathf.Clamp01(power01);
             Vector3 aim = a.Team == 0 && a.Slot == selected ? aimInput : a.Actor.forward;
             float targetX = Mathf.Clamp(aim.x * GoalHalf * .87f, -GoalHalf + .24f, GoalHalf - .24f);
+            if (phase == Phase.Restart && restartKind == RestartKind.Penalty && a.Team == 1)
+                targetX = (UnityEngine.Random.value < .5f ? -1 : 1) * UnityEngine.Random.Range(.8f, GoalHalf - .45f);
             float scatter = (100 - a.Record.Shooting) * (.011f + .01f * power);
             targetX += UnityEngine.Random.Range(-scatter, scatter);
             Vector3 target = new Vector3(targetX, 0, Sign(a) * (HalfLength + .7f));
             bool clearance = phase == Phase.Restart && restartKind == RestartKind.GoalKick;
             if (clearance) target = a.Position + (aim.sqrMagnitude > .05f ? aim : Vector3.forward * Sign(a)) * 20;
-            QueueKick(a, FootballAction.Shoot, Flat(target - ball.position),
-                (10 + .033f * a.Record.Shooting) * Mathf.Lerp(1, 2.05f, power), (clearance ? 4.3f : 1.0f) + power * 3.2f, null);
+            // Launch just outside the final aim line; sidespin brings the shot back.
+            float curl = finesse && !clearance ? (ball.position.x >= 0 ? -1 : 1) * Sign(a) : 0;
+            Vector3 heading = Quaternion.AngleAxis(-curl * 7f, Vector3.up) * Flat(target - ball.position);
+            QueueKick(a, FootballAction.Shoot, heading,
+                (10 + .033f * a.Record.Shooting) * Mathf.Lerp(1, 2.05f, power), (clearance ? 4.3f : 1.0f) + power * 3.2f, null, curl * (18 + power * 12));
         }
 
-        void QueueKick(Athlete a, FootballAction action, Vector3 direction, float speed, float lift, Athlete target)
+        void QueueKick(Athlete a, FootballAction action, Vector3 direction, float speed, float lift, Athlete target, float sideSpin = 0)
         {
             BeginAction(a, action, direction, .64f);
             a.KickPower = speed;
             a.KickLift = lift;
+            a.SideSpin = sideSpin;
             a.PassTarget = target;
         }
 
@@ -463,18 +467,23 @@ namespace MiniFootball
         {
             if (a.AwaitContact || a.Cooldown > 0 || carrier == null || carrier.Team == a.Team) return;
             if ((carrier.Position - a.Position).sqrMagnitude > 3.5f) return;
+            a.ChallengeTarget = carrier;
+            a.ChallengeSpeed = (a.Velocity - carrier.Velocity).magnitude;
             BeginAction(a, FootballAction.Tackle, Flat(ball.position) - a.Position, .76f);
         }
 
         void ResolveContact(Athlete a)
         {
-            if (!a.AwaitContact || !a.Motion.ConsumeContact()) return;
+            if ((phase != Phase.Live && a != taker) || Finished || !a.AwaitContact || !a.Motion.ConsumeContact()) return;
             a.AwaitContact = false;
             float distance = (Flat(ball.position) - a.Position).magnitude;
+            if (ResolveSkill(a, distance)) return;
             if (a.Action == FootballAction.Tackle)
             {
+                if (WhistleForTackle(a, distance)) return;
                 if (carrier != null && carrier.Team != a.Team && distance < .67f + a.Record.Defending * .0085f && ball.position.y < .75f)
                 {
+                    MatchAudio.Kick();
                     carrier.Cooldown = .38f;
                     carrier = null;
                     Touch(a);
@@ -502,13 +511,20 @@ namespace MiniFootball
             if (a.Action == FootballAction.Jump)
             {
                 if (carrier != null || distance > .83f || ball.position.y < 1.05f || ball.position.y > 2.1f) return;
-                ball.linearVelocity = a.Actor.forward * 9 + Vector3.up * 1.2f;
+                if (OffsideAtTouch(a, a.Position)) return;
+                MarkOffsidePositions(a, RestartKind.None);
+                Vector3 towardGoal = Flat(new Vector3(0, 0, Sign(a) * FootballArt.HalfLength) - a.Position);
+                if (Vector3.Dot(a.Actor.forward, towardGoal.normalized) > .76f && towardGoal.magnitude < 11f)
+                    Numbers.Shot(a.Team);
+                MatchAudio.Kick();
+                ball.linearVelocity = a.Actor.forward * (6.5f + a.Record.Shooting * .05f) + Vector3.up * .85f;
                 freeTime = 0;
                 Touch(a);
                 return;
             }
             bool restart = phase == Phase.Restart && a == taker;
             if (!restart && (carrier != a || distance > 1.35f)) return;
+            MarkOffsidePositions(a, restart ? restartKind : RestartKind.None);
             if (restart)
             {
                 // Release from the touchline as the taker's arms travel over the head.
@@ -522,7 +538,8 @@ namespace MiniFootball
             carrier = null;
             freeTime = 0;
             Touch(a);
-            if (restart && restartKind == RestartKind.ThrowIn) directThrower = a.Id;
+            if (restart && (restartKind == RestartKind.ThrowIn || restartKind == RestartKind.IndirectFreeKick))
+                indirectTaker = a.Id;
             if (a.PassTarget != null)
             {
                 assistId = a.Id;
@@ -530,13 +547,17 @@ namespace MiniFootball
                 if (a.Team == 0 && selected == a.Slot) { selected = a.PassTarget.Slot; CancelCharge(); }
             }
             else if (assistId == a.Id || assistTeam != a.Team) assistId = -1;
+            if (a.PassTarget != null) Numbers.Pass(a.Team, a.Id);
+            else if (!(restart && restartKind == RestartKind.GoalKick)) Numbers.Shot(a.Team);
+            MatchAudio.Kick();
             ball.linearVelocity = a.ActionDirection * a.KickPower + Vector3.up * a.KickLift;
-            ball.angularVelocity = Vector3.Cross(Vector3.up, a.ActionDirection) * Mathf.Min(45f, a.KickPower / BallRadius);
+            ball.angularVelocity = Vector3.Cross(Vector3.up, a.ActionDirection) * Mathf.Min(45f, a.KickPower / BallRadius) + Vector3.up * a.SideSpin;
         }
 
         void Touch(Athlete a)
         {
-            if (a.Id != directThrower) directThrower = -1;
+            Numbers.Touch(a.Team);
+            if (a.Id != indirectTaker) indirectTaker = -1;
             lastTeam = a.Team;
             lastId = a.Id;
             if (assistTeam != a.Team) assistId = -1;
@@ -544,6 +565,9 @@ namespace MiniFootball
 
         void Claim(Athlete a)
         {
+            if (OffsideAtTouch(a, a.Position)) return;
+            offsideCandidates = 0;
+            Numbers.Gain(a.Team, a.Id);
             carrier = a;
             holdTime = 0;
             touchDelay = .10f;
@@ -635,7 +659,7 @@ namespace MiniFootball
                 normal = outward;
                 blocker = player;
             }
-            if (blocker == null) return;
+            if (blocker == null || OffsideAtTouch(blocker, hit)) return;
             ball.position = hit;
             ball.linearVelocity = blocker.Velocity + Vector3.Reflect(ball.linearVelocity - blocker.Velocity, normal) * .43f;
             ball.angularVelocity *= .45f;
@@ -653,14 +677,15 @@ namespace MiniFootball
             if (result.Kind == RestartKind.Goal)
             {
                 int scoringTeam = result.Team;
-                // A throw-in must touch another player before a goal can be awarded.
-                if (directThrower >= 0)
+                // A direct goal from a throw-in or indirect free kick is disallowed.
+                if (indirectTaker >= 0)
                 {
                     bool intoOpponentsGoal = lastTeam == scoringTeam;
                     var kind = intoOpponentsGoal ? RestartKind.GoalKick : RestartKind.Corner;
                     BeginRestart(kind, 1 - lastTeam, new Vector3(now.x, 0, result.Z));
                     return true;
                 }
+                MatchAudio.Cheer();
                 if (scoringTeam == 0) UserScore++; else OpponentScore++;
                 Athlete scorer = Nearest(scoringTeam, Flat(now), true);
                 if (lastTeam == scoringTeam && lastId >= 0)
@@ -691,7 +716,7 @@ namespace MiniFootball
             return true;
         }
 
-        int directThrower = -1;
+        int indirectTaker = -1;
         float readyTime;
 
         void FreezeBall(Vector3 point)
@@ -709,10 +734,13 @@ namespace MiniFootball
 
         void BeginRestart(RestartKind kind, int team, Vector3 linePoint)
         {
+            Numbers.Loose();
             phase = Phase.Restart;
+            MatchAudio.Whistle();
+            offsideCandidates = 0;
             restartKind = kind;
             carrier = null;
-            directThrower = -1;
+            indirectTaker = -1;
             assistId = -1;
             assistTeam = -1;
             freeTime = 0;
@@ -733,6 +761,18 @@ namespace MiniFootball
             float end = Mathf.Sign(linePoint.z);
             switch (kind)
             {
+                case RestartKind.IndirectFreeKick:
+                case RestartKind.FreeKick:
+                    label = kind == RestartKind.IndirectFreeKick ? "Offside · indirect free kick" : "Free kick";
+                    restartSpot = new Vector3(Mathf.Clamp(linePoint.x, -HalfWidth + .25f, HalfWidth - .25f), 0,
+                        Mathf.Clamp(linePoint.z, -HalfLength + .6f, HalfLength - .6f));
+                    taker = Nearest(team, restartSpot, false);
+                    break;
+                case RestartKind.Penalty:
+                    label = "Penalty";
+                    restartSpot = Vector3.forward * ((team == 0 ? 1 : -1) * (HalfLength - MatchRules.PenaltySpotDepth));
+                    taker = Nearest(team, restartSpot, false);
+                    break;
                 case RestartKind.GoalKick:
                     label = "Goal kick";
                     restartSpot = new Vector3(Mathf.Sign(linePoint.x) * 2, 0, end * (HalfLength - 2.6f));
@@ -777,6 +817,9 @@ namespace MiniFootball
         {
             if (a == taker) return PitchClamp(restartSpot - TakerApproach() * .42f);
             int sign = Sign(a);
+            if (restartKind == RestartKind.Penalty) return PenaltyPosition(a);
+            if (restartKind == RestartKind.FreeKick || restartKind == RestartKind.IndirectFreeKick)
+                return FreeKickPosition(a);
             if (restartKind == RestartKind.None) return Formation[a.Slot] * sign;
             if (a.Slot == 0) return new Vector3(Mathf.Clamp(restartSpot.x * .27f, -1.8f, 1.8f), 0, -sign * (HalfLength - 1.65f));
             Vector3 home = Formation[a.Slot] * sign;
@@ -798,7 +841,7 @@ namespace MiniFootball
 
         void TickRestart(float dt)
         {
-            bool inOwnHalves = true;
+            bool legalPositions = true;
             foreach (Athlete[] side in teams)
             foreach (Athlete a in side)
             {
@@ -822,13 +865,13 @@ namespace MiniFootball
                     }
                 }
                 Move(a, steering, false, dt);
-                if (a != taker && restartKind == RestartKind.None && Sign(a) * a.Position.z > 0)
-                    inOwnHalves = false;
+                if ((a != taker && restartKind == RestartKind.None && Sign(a) * a.Position.z > 0) ||
+                    !LegalRestartPosition(a)) legalPositions = false;
             }
             SeparatePlayers();
             if (!restartReady)
             {
-                if (!inOwnHalves || (RestartPosition(taker) - taker.Position).sqrMagnitude > .14f) return;
+                if (!legalPositions || (RestartPosition(taker) - taker.Position).sqrMagnitude > .14f) return;
                 restartReady = true;
                 if (restartKind == RestartKind.ThrowIn)
                     FreezeBall(taker.Position + Vector3.up * 1.73f - TakerApproach() * .06f);
@@ -841,7 +884,11 @@ namespace MiniFootball
             Quaternion facing = Quaternion.LookRotation(TakerApproach());
             taker.Actor.rotation = Quaternion.RotateTowards(taker.Actor.rotation, facing, 370 * dt);
             readyTime += dt;
-            if (readyTime >= (taker.Team == 0 ? 3f : .65f) && !charging) Pass(taker);
+            if (readyTime >= (taker.Team == 0 ? 3f : .65f) && !charging)
+            {
+                if (restartKind == RestartKind.Penalty) Shoot(taker, .72f);
+                else Pass(taker);
+            }
         }
 
         public void UpdateCamera(bool immediate = false) => broadcast.Track(selected, immediate);

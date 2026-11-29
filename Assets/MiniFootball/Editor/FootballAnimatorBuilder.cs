@@ -215,6 +215,39 @@ namespace MiniFootball.Editor
                     follow.Leg("Right", drive ? .81f : .51f, .47f, -.18f);
                     follow.Torso(.18f, -.03f, .30f);
                     break;
+                case FootballAction.Loft:
+                    wind.Leg("Right", -.37f, -.16f, .26f);
+                    wind.Torso(-.11f, -.09f, -.22f);
+                    hit.Leg("Right", .48f, .79f, .34f);
+                    hit.Leg("Left", .07f, .57f, -.12f);
+                    hit.Arm("Left", -.28f, -.16f, .52f);
+                    hit.Torso(-.19f, -.02f, .15f);
+                    follow.Leg("Right", .66f, .26f, .15f);
+                    follow.Torso(-.13f, -.03f, .24f);
+                    break;
+                case FootballAction.RollLeft:
+                case FootballAction.RollRight:
+                    bool rollRight = action == FootballAction.RollRight;
+                    string rolling = rollRight ? "Left" : "Right", plant = rollRight ? "Right" : "Left";
+                    float rollSign = rollRight ? 1 : -1;
+                    wind.Leg(rolling, .38f, .39f, -.17f, .26f);
+                    wind.Torso(.2f, -.29f * rollSign, -.19f * rollSign);
+                    hit.Leg(rolling, .32f, .55f, -.31f, -.14f);
+                    hit.Leg(plant, .11f, .43f, -.07f, .14f);
+                    hit.Torso(.26f, .2f * rollSign, .23f * rollSign);
+                    follow.Leg(rolling, .12f, .56f, -.09f);
+                    follow.Torso(.12f, .13f * rollSign, .08f * rollSign);
+                    break;
+                case FootballAction.KnockOn:
+                    wind.Leg("Right", -.17f, .4f, -.16f);
+                    wind.Torso(.24f, -.09f, -.19f);
+                    hit.Leg("Right", .46f, .88f, -.24f);
+                    hit.Leg("Left", -.1f, .64f, .14f);
+                    hit.Arm("Left", -.57f, .38f, .33f);
+                    hit.Torso(.26f, -.07f, .13f);
+                    follow.Leg("Right", .54f, .28f, -.23f);
+                    follow.Torso(.17f, 0, .10f);
+                    break;
                 case FootballAction.Tackle:
                     wind.Leg("Left", .18f, .24f, -.09f);
                     wind.Torso(.24f, -.06f, -.18f);
@@ -238,7 +271,7 @@ namespace MiniFootball.Editor
                         if (cheering) follow.Arm(side, .61f, .19f, .12f);
                     }
                     wind.Torso(.22f, 0, 0);
-                    hit.Torso(-.16f, .04f, .08f, .15f);
+                    hit.Torso(cheering ? -.16f : .21f, .04f, .08f, cheering ? .15f : -.23f);
                     break;
                 case FootballAction.ThrowIn:
                     foreach (string side in new[] { "Left", "Right" })
