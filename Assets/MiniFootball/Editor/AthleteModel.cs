@@ -78,6 +78,10 @@ namespace MiniFootball.Editor
             appearance.Far = Skin("AthleteFar");
             appearance.Hair = Enumerable.Range(0, 4).Select(i => Skin("HairStyle" + i)).ToArray();
 
+            appearance.DistantHair = Enumerable.Range(0, 4).Select(i => Skin("HairFar" + i)).ToArray();
+            appearance.KeeperGloves = Skin("KeeperGloves");
+            appearance.KeeperGloves.gameObject.SetActive(false);
+
             Material kit = KitMaterial(paint(Color.white));
             foreach (var renderer in skins)
             {
@@ -87,11 +91,14 @@ namespace MiniFootball.Editor
                 renderer.localBounds = new Bounds(renderer.localBounds.center, renderer.localBounds.size + Vector3.one * 1.5f);
             }
             for (int i = 0; i < appearance.Hair.Length; i++)
+            {
                 appearance.Hair[i].gameObject.SetActive(i == 0);
+                appearance.DistantHair[i].gameObject.SetActive(i == 0);
+            }
             var lod = actor.AddComponent<LODGroup>();
             lod.SetLODs(new[] {
-                new LOD(.11f, new Renderer[] { appearance.Near }),
-                new LOD(0, new Renderer[] { appearance.Far })
+                new LOD(.11f, appearance.Hair.Cast<Renderer>().Append(appearance.Near).ToArray()),
+                new LOD(0, appearance.DistantHair.Cast<Renderer>().Append(appearance.Far).ToArray())
             });
             // Tight bounds for screen-height LOD selection, independent of padded skinning bounds.
             lod.localReferencePoint = new Vector3(0, .9f, 0);
