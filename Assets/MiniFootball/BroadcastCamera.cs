@@ -166,6 +166,7 @@ namespace MiniFootball
             this.camera = camera;
             this.ball = ball;
             this.players = players;
+            MatchAudio.SetStadium(true);
             replay = new GameObject("Goal Replay");
             replay.SetActive(false);
             tracks = new PoseTrack[players.Length + 1];
@@ -232,6 +233,7 @@ namespace MiniFootball
         public void Dispose()
         {
             ResetSequence();
+            MatchAudio.SetStadium(false);
             Object.Destroy(replay);
         }
 

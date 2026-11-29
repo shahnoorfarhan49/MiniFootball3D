@@ -19,6 +19,41 @@ namespace MiniFootball
         static float cameraHeight;
         static bool replays;
 
+        public static readonly string[] ResolutionLabels = { "Native", "900p", "720p", "540p" };
+        static readonly int[] ResolutionHeights = { 0, 900, 720, 540 };
+        static int resolution;
+        public static int ResolutionIndex
+        {
+            get => resolution;
+            set
+            {
+                resolution = Mathf.Clamp(value, 0, ResolutionLabels.Length - 1);
+                Store("Resolution", resolution);
+                ApplyResolution();
+            }
+        }
+
+        static void ApplyResolution()
+        {
+#if UNITY_STANDALONE && !UNITY_EDITOR
+            int w = Display.main.systemWidth, h = Display.main.systemHeight;
+            if (w < 1 || h < 1) return;
+            int renderHeight = resolution == 0 ? h : Mathf.Min(h, ResolutionHeights[resolution]);
+            Screen.SetResolution(Mathf.RoundToInt(w * (renderHeight / (float)h)), renderHeight, Screen.fullScreenMode);
+#endif
+        }
+
+        public static float AudioVolume
+        {
+            get => Mathf.Clamp01(PlayerPrefs.GetFloat(Key + "Volume", .8f));
+            set
+            {
+                PlayerPrefs.SetFloat(Key + "Volume", Mathf.Clamp01(value));
+                PlayerPrefs.Save();
+                MatchAudio.RefreshVolume();
+            }
+        }
+
         public static int Preset
         {
             get => preset;
@@ -72,6 +107,8 @@ namespace MiniFootball
             frameRate = PlayerPrefs.GetInt(Key + "Fps", 30) == 60 ? 60 : 30;
             cameraHeight = Mathf.Clamp(PlayerPrefs.GetFloat(Key + "Height", 15), 10, 22);
             replays = PlayerPrefs.GetInt(Key + "Replays", 1) == 1;
+            resolution = Mathf.Clamp(PlayerPrefs.GetInt(Key + "Resolution", 0), 0, ResolutionLabels.Length - 1);
+            if (PlayerPrefs.HasKey(Key + "Resolution")) ApplyResolution();
             initialized = true;
             Apply();
         }

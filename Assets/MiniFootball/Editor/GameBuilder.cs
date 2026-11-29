@@ -95,6 +95,15 @@ namespace MiniFootball.Editor
                 RenderSettings.sun = sunlight;
 
                 var game = new GameObject("MiniFootball Game").AddComponent<FootballGame>();
+                var audio = game.gameObject.AddComponent<MatchAudio>();
+                AudioClip Clip(string file) => AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/MiniFootball/Audio/" + file + ".wav")
+                    ?? throw new InvalidOperationException("Missing original audio clip " + file);
+                audio.Terrace = Clip("Terrace");
+                audio.Theme = Clip("ClubTheme");
+                audio.Goal = Clip("GoalRoar");
+                audio.Boot = Clip("Boot");
+                audio.Referee = Clip("Whistle");
+                audio.Select = Clip("Select");
                 game.MatchCamera = camera;
                 game.CharacterPrefab = characterPrefab;
                 game.BallPrefab = ballPrefab;
@@ -173,7 +182,10 @@ namespace MiniFootball.Editor
                 var game = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<FootballGame>(true)).Single();
                 if (!game.MatchCamera || game.CharacterPrefab != athlete || game.BallPrefab != ball || !game.HighlightMaterial)
                     throw new InvalidOperationException("The generated scene has an incomplete match reference.");
-                Debug.Log("MiniFootball scene, player rig, animation controller, materials and match references validated.");
+                var audio = game.GetComponent<MatchAudio>();
+                if (!audio || !audio.Terrace || !audio.Goal || !audio.Referee || !audio.Boot || !audio.Theme || !audio.Select)
+                    throw new InvalidOperationException("Regenerate the v3 scene to connect its six audio clips.");
+                Debug.Log("MiniFootball scene, rig, controller, materials, audio and match references validated.");
             }
             finally
             {
