@@ -6,6 +6,10 @@ using UnityEngine;
 
 namespace MiniFootball
 {
+    public enum MatchFormat { FiveASide, SixASide }
+    public enum TacticalShape { Balanced, Compact, Attacking }
+    public enum FootballDifficulty { Club, Rookie, Elite }
+
     public enum Role { Keeper, Defender, Midfielder, Forward }
 
     public sealed class Footballer
@@ -141,16 +145,16 @@ namespace MiniFootball
 
         static int SimulateTeam(Season season, int club)
         {
-            int[] starters = Squad(season, club).Take(5).ToArray();
+            int[] starters = Squad(season, club).Take(season.PlayersPerSide).ToArray();
             foreach (int id in starters) season.Appearances[id]++;
             int goals = 0;
             for (int attempt = 0; attempt < 5; attempt++)
             {
-                int scorer = starters[UnityEngine.Random.Range(1, 5)];
+                int scorer = starters[UnityEngine.Random.Range(1, starters.Length)];
                 if (UnityEngine.Random.value > Players[scorer].Shooting / 240f) continue;
                 goals++;
                 season.Goals[scorer]++;
-                int assist = starters[UnityEngine.Random.Range(1, 5)];
+                int assist = starters[UnityEngine.Random.Range(1, starters.Length)];
                 if (assist != scorer) season.Assists[assist]++;
             }
             return goals;
@@ -208,6 +212,11 @@ namespace MiniFootball
         public string ClubName;
         public int Primary, Trim, Badge;
         public bool Fictional;
+        // Zero-valued settings preserve the original five starters and reserve in older saves.
+        public MatchFormat Format;
+        public TacticalShape Shape;
+        public FootballDifficulty Difficulty;
+        public int PlayersPerSide => Format == MatchFormat.SixASide ? 6 : 5;
         public int[] Squad, Appearances = new int[50], Goals = new int[50], Assists = new int[50];
         public List<Fixture> Fixtures = new List<Fixture>();
         public string Team(int club) => club == League.UserClub ? ClubName : (Fictional ? League.FictionalClubs : League.Clubs)[club];

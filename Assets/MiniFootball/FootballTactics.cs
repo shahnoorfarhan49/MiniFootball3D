@@ -13,6 +13,7 @@ namespace MiniFootball
             public Vector2 Position, Velocity;
             public Role Role;
             public float Pace;
+            public bool SentOff;
         }
 
         internal struct Intent
@@ -24,21 +25,36 @@ namespace MiniFootball
             public float WindupDelay;
         }
 
-        internal readonly Player[,] Players = new Player[2, 5];
-        internal readonly Intent[,] Plans = new Intent[2, 5];
+        internal readonly Player[,] Players;
+        internal readonly Intent[,] Plans;
         internal const float DecisionInterval = .125f;
         readonly float halfWidth, halfLength, goalHalfWidth, diveContact, jumpContact;
         readonly int[] presser = { -1, -1 };
-        readonly int[] marks = new int[5];
-        readonly bool[] marked = new bool[5];
-        readonly Vector2[] intercept = new Vector2[5];
-        readonly Vector2[] shape = new Vector2[5];
+        readonly int[] marks;
+        readonly bool[] marked;
+        readonly Vector2[] intercept;
+        readonly Vector2[] shape;
+        readonly int size;
+        readonly FootballDifficulty difficulty;
+        readonly TacticalShape[] styles;
         Vector2 ball, velocity;
         float ballHeight, verticalVelocity, heldFor;
         int possession, owner;
 
-        internal FootballTactics(float halfWidth, float halfLength, float goalHalfWidth, float diveContact, float jumpContact)
+        internal FootballTactics(float halfWidth, float halfLength, float goalHalfWidth, float diveContact, float jumpContact,
+            int size = 5, FootballDifficulty difficulty = FootballDifficulty.Club,
+            TacticalShape home = TacticalShape.Balanced, TacticalShape away = TacticalShape.Balanced)
         {
+            if (size != 5 && size != 6) throw new ArgumentOutOfRangeException(nameof(size));
+            this.size = size;
+            this.difficulty = difficulty;
+            styles = new[] { home, away };
+            Players = new Player[2, size];
+            Plans = new Intent[2, size];
+            marks = new int[size];
+            marked = new bool[size];
+            intercept = new Vector2[size];
+            shape = new Vector2[size];
             this.halfWidth = halfWidth;
             this.halfLength = halfLength;
             this.goalHalfWidth = goalHalfWidth;
@@ -74,8 +90,13 @@ namespace MiniFootball
                 Formation(team, defending);
                 presser[team] = defending ? ChoosePresser(team, team == 0 ? manualSlot : -1) : -1;
                 AssignMarks(team);
-                for (int slot = 0; slot < 5; slot++)
+                for (int slot = 0; slot < size; slot++)
                 {
+                    if (Players[team, slot].SentOff)
+                    {
+                        Plans[team, slot] = default;
+                        continue;
+                    }
                     Intent plan;
                     if (team == possession && slot == owner) plan = OnBall(team, slot);
                     else if (slot == 0) plan = Keeper(team);
@@ -93,18 +114,22 @@ namespace MiniFootball
         void Formation(int team, bool defending)
         {
             int back = -1, nine = -1;
-            for (int slot = 1; slot < 5; slot++)
+            for (int slot = 1; slot < size; slot++)
             {
+                if (Players[team, slot].SentOff) continue;
                 Role role = Players[team, slot].Role;
                 if (role == Role.Defender && back < 0) back = slot;
                 if (role == Role.Forward && nine < 0) nine = slot;
             }
-            bool left = true;
+            int wideSlots = 0;
+            bool compact = styles[team] == TacticalShape.Compact;
+            bool attacking = styles[team] == TacticalShape.Attacking;
             int sign = Sign(team);
             float depth = ball.Y * sign;
             float center = Clamp(depth * .56f + (defending ? -3.5f : 1.8f), -11f, 11f);
-            for (int slot = 1; slot < 5; slot++)
+            for (int slot = 1; slot < size; slot++)
             {
+                if (Players[team, slot].SentOff) continue;
                 float x, z;
                 if (slot == back)
                 {
@@ -118,13 +143,19 @@ namespace MiniFootball
                 }
                 else
                 {
-                    int side = (left ? -1 : 1) * sign;
-                    left = false;
+                    // In six-a-side the fifth outfielder supplies a central passing triangle.
+                    int side = wideSlots == 0 ? -sign : wideSlots == 1 ? sign : 0;
+                    wideSlots++;
                     x = side * halfWidth * (defending ? .44f : .72f) + ball.X * .12f;
+                    if (compact) x *= .78f;
+                    else if (attacking) x *= 1.15f;
                     bool farSide = ball.X * side < -1.4f;
                     z = center + (farSide && !defending ? 4.4f : -.7f);
+                    if (side == 0) z += defending ? -1.4f : 1.4f;
                     if (Players[team, slot].Role == Role.Defender) z -= 1.5f;
                 }
+                if (compact) z = center + (z - center) * .76f - 2.2f;
+                else if (attacking) z += slot == back ? 1.2f : 3.6f;
                 shape[slot] = InPlay(new Vector2(x, z * sign));
             }
         }
@@ -132,10 +163,11 @@ namespace MiniFootball
         int ChoosePresser(int team, int manualSlot)
         {
             float bestTime = float.MaxValue;
-            int best = 1;
-            for (int slot = 1; slot < 5; slot++)
+            int best = -1;
+            for (int slot = 1; slot < size; slot++)
             {
                 Player player = Players[team, slot];
+                if (player.SentOff) continue;
                 float pace = Math.Max(2f, player.Pace);
                 float arrival = Vector2.Distance(player.Position, ball) / pace;
                 Vector2 target = ball;
@@ -166,17 +198,17 @@ namespace MiniFootball
 
         void AssignMarks(int team)
         {
-            for (int slot = 0; slot < 5; slot++) { marks[slot] = -1; marked[slot] = false; }
+            for (int slot = 0; slot < size; slot++) { marks[slot] = -1; marked[slot] = false; }
             if (possession < 0 || possession == team) return;
             int attack = 1 - team;
-            for (int count = 0; count < 3; count++)
+            for (int count = 0; count < size - 2; count++)
             {
                 // Pick the most advanced unmarked receiver, then the closest plausible defender.
                 int threat = -1;
                 float highest = float.MinValue;
-                for (int opponent = 1; opponent < 5; opponent++)
+                for (int opponent = 1; opponent < size; opponent++)
                 {
-                    if (marked[opponent] || opponent == owner) continue;
+                    if (Players[attack, opponent].SentOff || marked[opponent] || opponent == owner) continue;
                     Vector2 pos = Players[attack, opponent].Position;
                     float danger = -Sign(team) * pos.Y - .18f * Math.Abs(pos.X);
                     if (danger > highest) { highest = danger; threat = opponent; }
@@ -184,9 +216,9 @@ namespace MiniFootball
                 if (threat < 0) return;
                 int marker = -1;
                 float best = float.MaxValue;
-                for (int slot = 1; slot < 5; slot++)
+                for (int slot = 1; slot < size; slot++)
                 {
-                    if (slot == presser[team] || marks[slot] >= 0) continue;
+                    if (Players[team, slot].SentOff || slot == presser[team] || marks[slot] >= 0) continue;
                     Vector2 threatPos = Players[attack, threat].Position;
                     float cost = Vector2.DistanceSquared(shape[slot], threatPos) +
                         .75f * Vector2.DistanceSquared(Players[team, slot].Position, threatPos);
@@ -202,7 +234,9 @@ namespace MiniFootball
         {
             Vector2 pos = Players[team, slot].Position;
             float distance = Vector2.Distance(pos, ball);
-            var plan = new Intent { Target = intercept[slot], Sprint = distance > 2.4f };
+            float pressDistance = team == 1 && difficulty == FootballDifficulty.Rookie ? 4.5f :
+                team == 1 && difficulty == FootballDifficulty.Elite ? 1.8f : 2.4f;
+            var plan = new Intent { Target = intercept[slot], Sprint = distance > pressDistance };
             if (possession >= 0 && distance < 1.45f) plan.Action = Play.Tackle;
             else if (possession < 0 && ballHeight > .65f)
             {
@@ -249,8 +283,8 @@ namespace MiniFootball
                 candidate = InPlay(candidate);
                 float score = Freedom(team, candidate) + .6f * LaneClearance(team, ball, candidate)
                     - .3f * Vector2.Distance(basePoint, candidate);
-                for (int mate = 1; mate < 5; mate++)
-                    if (mate != slot) score -= Math.Max(0, 3.2f - Vector2.Distance(candidate, Players[team, mate].Position)) * 1.3f;
+                for (int mate = 1; mate < size; mate++)
+                    if (mate != slot && !Players[team, mate].SentOff) score -= Math.Max(0, 3.2f - Vector2.Distance(candidate, Players[team, mate].Position)) * 1.3f;
                 if (score > best) { best = score; target = candidate; }
             }
             var player = Players[team, slot];
@@ -315,12 +349,14 @@ namespace MiniFootball
             int receiver = FindPass(team, slot, Vector2.Zero);
             Player outlet = Players[team, receiver];
             var plan = new Intent { Target = pos, Receiver = receiver };
+            float decisionDelay = team == 0 ? 1f : difficulty == FootballDifficulty.Rookie ? 1.65f :
+                difficulty == FootballDifficulty.Elite ? .65f : 1f;
             if (slot == 0)
             {
-                if (heldFor > .65f) plan.Action = Play.Pass;
+                if (heldFor > .65f * decisionDelay) plan.Action = Play.Pass;
                 return plan;
             }
-            if (heldFor > .28f && distance < 9.6f && Math.Abs(pos.X) < goalHalfWidth + 3.5f &&
+            if (heldFor > .28f * decisionDelay && distance < 9.6f && Math.Abs(pos.X) < goalHalfWidth + 3.5f &&
                 (distance < 5.8f || LaneClearance(team, pos, goal, true) > .92f))
             {
                 plan.Action = Play.Shoot;
@@ -328,7 +364,7 @@ namespace MiniFootball
             }
             float progress = (outlet.Position.Y - pos.Y) * sign;
             float clearance = LaneClearance(team, pos, outlet.Position);
-            if (heldFor > .5f && (space < 1.85f || (progress > 3.7f && clearance > 1.25f) ||
+            if (heldFor > .5f * decisionDelay && (space < 1.85f || (progress > 3.7f && clearance > 1.25f) ||
                 (heldFor > 1.65f && clearance > 1.15f && Freedom(team, outlet.Position) > space)))
             {
                 plan.Action = Play.Pass;
@@ -354,9 +390,9 @@ namespace MiniFootball
             Vector2 heading = Unit(aim);
             float best = float.MinValue;
             int choice = slot == 0 ? 1 : 0;
-            for (int mate = 0; mate < 5; mate++)
+            for (int mate = 0; mate < size; mate++)
             {
-                if (mate == slot) continue;
+                if (mate == slot || Players[team, mate].SentOff) continue;
                 Player receiver = Players[team, mate];
                 float distance = Vector2.Distance(origin, receiver.Position);
                 Vector2 destination = InPlay(receiver.Position + receiver.Velocity * Clamp(distance / 24f, .06f, .65f));
@@ -373,8 +409,8 @@ namespace MiniFootball
         float Freedom(int team, Vector2 point)
         {
             float nearest = 5f;
-            for (int i = 0; i < 5; i++)
-                nearest = Math.Min(nearest, Vector2.Distance(Players[1 - team, i].Position, point));
+            for (int i = 0; i < size; i++)
+                if (!Players[1 - team, i].SentOff) nearest = Math.Min(nearest, Vector2.Distance(Players[1 - team, i].Position, point));
             return nearest;
         }
 
@@ -383,9 +419,10 @@ namespace MiniFootball
             Vector2 segment = to - from;
             float lengthSq = Math.Max(.01f, segment.LengthSquared());
             float nearest = 4f;
-            for (int i = ignoreKeeper ? 1 : 0; i < 5; i++)
+            for (int i = ignoreKeeper ? 1 : 0; i < size; i++)
             {
                 Player defender = Players[1 - team, i];
+                if (defender.SentOff) continue;
                 Vector2 predicted = defender.Position + defender.Velocity * .18f;
                 float fraction = Clamp(Vector2.Dot(predicted - from, segment) / lengthSq, .08f, 1f);
                 nearest = Math.Min(nearest, Vector2.Distance(from + segment * fraction, predicted));

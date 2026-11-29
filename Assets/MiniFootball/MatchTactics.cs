@@ -5,9 +5,7 @@ namespace MiniFootball
 {
     public sealed partial class Match
     {
-        readonly FootballTactics tactics = new FootballTactics(
-            FootballArt.HalfWidth, FootballArt.HalfLength, FootballArt.GoalHalf,
-            MotionTiming.ContactTime(FootballAction.SaveLeft), MotionTiming.ContactTime(FootballAction.Jump));
+        readonly FootballTactics tactics;
         float decisionIn, decisionAge;
         Athlete lastDecisionCarrier;
 
@@ -16,13 +14,14 @@ namespace MiniFootball
         void SnapshotTeams()
         {
             for (int team = 0; team < 2; team++)
-            for (int slot = 0; slot < 5; slot++)
+            for (int slot = 0; slot < SideSize; slot++)
             {
                 Athlete athlete = teams[team][slot];
                 tactics.Players[team, slot] = new FootballTactics.Player
                 {
                     Position = PlanarPoint(athlete.Position),
                     Velocity = PlanarPoint(athlete.Velocity),
+                    SentOff = athlete.SentOff,
                     Role = athlete.Record.Position,
                     Pace = 4.6f + .028f * athlete.Record.Speed
                 };

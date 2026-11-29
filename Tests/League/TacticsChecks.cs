@@ -10,13 +10,13 @@ internal static class TacticsChecks
     }
 
     // Feed the same formation rotated through 180 degrees to exercise both ends of the pitch.
-    static FootballTactics Formation()
+    static FootballTactics Formation(int size = 5, TacticalShape shape = TacticalShape.Balanced, FootballDifficulty difficulty = FootballDifficulty.Club)
     {
-        var tactics = new FootballTactics(13, 20, 3.2f, .43f, .355f);
-        var positions = new Vector2[] { new(0, -18.5f), new(0, -7), new(-7, -3), new(7, -3), new(0, 4) };
-        var roles = new[] { Role.Keeper, Role.Defender, Role.Midfielder, Role.Midfielder, Role.Forward };
+        var tactics = new FootballTactics(13, 20, 3.2f, .43f, .355f, size, difficulty, shape);
+        var positions = new Vector2[] { new(0, -18.5f), new(0, -7), new(-7, -3), new(7, -3), new(0, 4), new(3, -5) };
+        var roles = new[] { Role.Keeper, Role.Defender, Role.Midfielder, Role.Midfielder, Role.Forward, Role.Defender };
         for (int team = 0; team < 2; team++)
-        for (int slot = 0; slot < 5; slot++)
+        for (int slot = 0; slot < size; slot++)
             tactics.Players[team, slot] = new FootballTactics.Player
             {
                 Position = positions[slot] * (team == 0 ? 1 : -1),
@@ -27,8 +27,40 @@ internal static class TacticsChecks
         return tactics;
     }
 
+    static void SixASide()
+    {
+        var team = Formation(6);
+        Require(team.Players.GetLength(1) == 6, "Six-a-side needs six tactical slots per team.");
+        for (int i = 0; i < 5; i++) team.Players[0, i].SentOff = i != 1;
+        Require(team.FindPass(0, 1, Vector2.Zero) == 5, "The sixth player must be a legitimate passing option.");
+        team.Decide(Vector2.Zero, Vector2.Zero, .12f, 0, 1, 3, .3f, -1);
+        Require(team.Plans[0, 3].Target == Vector2.Zero, "A dismissed midfielder cannot receive a movement intent.");
+
+        var compact = Formation(6, TacticalShape.Compact);
+        var attacking = Formation(6, TacticalShape.Attacking);
+        compact.Decide(Vector2.Zero, Vector2.Zero, .12f, 0, 0, 2, .1f, -1);
+        attacking.Decide(Vector2.Zero, Vector2.Zero, .12f, 0, 0, 2, .1f, -1);
+        Require(attacking.Plans[0, 4].Target.Y > compact.Plans[0, 4].Target.Y, "Attacking shape must push the outlet higher.");
+        var rookie = Formation(6, difficulty: FootballDifficulty.Rookie);
+        var elite = Formation(6, difficulty: FootballDifficulty.Elite);
+        foreach (FootballTactics t in new[] { rookie, elite })
+        {
+            t.Players[1, 4].Position = new Vector2(0, -17);
+            t.Decide(t.Players[1, 4].Position, Vector2.Zero, .12f, 0, 1, 4, .25f, -1);
+        }
+        Require(rookie.Plans[1, 4].Action != Play.Shoot && elite.Plans[1, 4].Action == Play.Shoot,
+            "Changing difficulty must change AI reaction time.");
+
+        var season = League.NewSeason("Rovers", 7, 0, 0, new[] {42, 43, 45, 47, 46, 48}, true);
+        Require(season.PlayersPerSide == 5, "Omitted settings must preserve a v2 lineup.");
+        season.Format = MatchFormat.SixASide;
+        League.FinishRound(season, season.Next, 1, 0, new int[50], new int[50], new int[50]);
+        Require(season.Appearances.Sum() == 36, "Three simulated six-a-side games must record 36 appearances.");
+    }
+
     public static void Run()
     {
+        SixASide();
         for (int team = 0; team < 2; team++)
         {
             int other = 1 - team;
