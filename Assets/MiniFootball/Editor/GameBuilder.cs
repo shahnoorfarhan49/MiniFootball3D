@@ -104,6 +104,7 @@ namespace MiniFootball.Editor
                 audio.Boot = Clip("Boot");
                 audio.Referee = Clip("Whistle");
                 audio.Select = Clip("Select");
+                game.GeneratedVersion = 3;
                 game.MatchCamera = camera;
                 game.CharacterPrefab = characterPrefab;
                 game.BallPrefab = ballPrefab;
@@ -180,7 +181,7 @@ namespace MiniFootball.Editor
             try
             {
                 var game = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<FootballGame>(true)).Single();
-                if (!game.MatchCamera || game.CharacterPrefab != athlete || game.BallPrefab != ball || !game.HighlightMaterial)
+                if (game.GeneratedVersion != 3 || !game.MatchCamera || game.CharacterPrefab != athlete || game.BallPrefab != ball || !game.HighlightMaterial)
                     throw new InvalidOperationException("The generated scene has an incomplete match reference.");
                 var audio = game.GetComponent<MatchAudio>();
                 if (!audio || !audio.Terrace || !audio.Goal || !audio.Referee || !audio.Boot || !audio.Theme || !audio.Select)
@@ -199,6 +200,16 @@ namespace MiniFootball.Editor
             Animator animator = footballer.GetComponentInChildren<Animator>(true);
             if (!animator || !animator.avatar || !animator.avatar.isValid || !animator.avatar.isHuman || !animator.runtimeAnimatorController)
                 throw new InvalidOperationException("The generated footballer needs a valid humanoid avatar and controller.");
+            var clips = animator.runtimeAnimatorController.animationClips;
+            foreach (FootballAction action in Enum.GetValues(typeof(FootballAction)))
+            {
+                // Unity uses the standalone asset filename as the clip name on a fresh import.
+                var clip = clips.FirstOrDefault(candidate => candidate.name == action.ToString()
+                    || candidate.name == "Humanoid" + action);
+                if (!clip || (action != FootballAction.Celebrate && !AnimationUtility.GetAnimationEvents(clip).Any(
+                        ev => ev.functionName == nameof(FootballMotion.OnBallContact) && ev.intParameter == (int)action)))
+                    throw new InvalidOperationException("Rebuild the player controller and its " + action + " clip.");
+            }
             var appearance = footballer.GetComponent<AthleteAppearance>();
             var lod = footballer.GetComponentInChildren<LODGroup>(true);
             if (!footballer.GetComponent<FootballMotion>() || !appearance || !appearance.Near || !appearance.Far ||

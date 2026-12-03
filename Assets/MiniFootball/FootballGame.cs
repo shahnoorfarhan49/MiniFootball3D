@@ -9,6 +9,7 @@ namespace MiniFootball
 {
     public sealed partial class FootballGame : MonoBehaviour
     {
+        [HideInInspector] public int GeneratedVersion;
         public Camera MatchCamera;
         public GameObject CharacterPrefab, BallPrefab;
         public Material HighlightMaterial;
@@ -184,7 +185,7 @@ namespace MiniFootball
 
         void LaunchMatch(Season data, Fixture fixture, int controlledClub, Competition kind)
         {
-            if (!CharacterPrefab || !BallPrefab || !MatchCamera || !GetComponent<MatchAudio>() ||
+            if (GeneratedVersion < 3 || !CharacterPrefab || !BallPrefab || !MatchCamera || !GetComponent<MatchAudio>() ||
                 !CharacterPrefab.GetComponent<FootballMotion>())
             {
                 feedback = "Regenerate this scene with MiniFootball > Build Complete Game in the Editor.";
