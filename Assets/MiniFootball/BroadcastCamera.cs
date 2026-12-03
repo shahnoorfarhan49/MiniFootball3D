@@ -207,6 +207,7 @@ namespace MiniFootball
 
         public float Goal(int scorerIndex)
         {
+            VenueAtmosphere.Goal(ball.position);
             if (MatchPresentation.Replays) Capture();
             showingGoal = true;
             scorer = Mathf.Clamp(scorerIndex, 0, players.Length - 1);

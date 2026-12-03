@@ -43,8 +43,13 @@ namespace MiniFootball.Editor
                     float blades = (float)random.NextDouble() * 8f - 4f;
                     float grain = 2.2f * Mathf.Sin(x * 3.7f + y * .74f);
                     float shade = band * 7f + blades + grain;
-                    grass[y * w + x] = new Color32((byte)(54 + .56f * shade),
-                        (byte)(127 + shade), (byte)(76 + .65f * shade), 255);
+                    float worldX = Mathf.Lerp(-16, 16, (x + .5f) / w);
+                    float goalDepth = Mathf.Abs(worldZ) - (FootballArt.HalfLength - 1.45f);
+                    float traffic = Mathf.Exp(-.20f * worldX * worldX - .32f * goalDepth * goalDepth)
+                        + .24f * Mathf.Exp(-.045f * worldX * worldX - .07f * worldZ * worldZ);
+                    float wear = Mathf.Clamp01(traffic * (.6f + .55f * Mathf.PerlinNoise(x * .08f, y * .08f)));
+                    grass[y * w + x] = new Color32((byte)(54 + .56f * shade + 43 * wear),
+                        (byte)(127 + shade - 12 * wear), (byte)(76 + .65f * shade - 15 * wear), 255);
                 }
             }
             var turf = stadium.transform.Find("Turf").GetComponent<MeshRenderer>();

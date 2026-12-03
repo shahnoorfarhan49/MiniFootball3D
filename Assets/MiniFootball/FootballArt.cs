@@ -116,7 +116,53 @@ namespace MiniFootball
             BuildMarkings(root, paint(White));
             BuildGoals(root, paint);
             for (int end = 0; end < 4; end++) BuildStand(root, paint, end);
+            BuildFloodlights(root, paint);
+            BuildSupporterFlag(root, paint);
+            var atmosphere = root.gameObject.AddComponent<VenueAtmosphere>();
+            atmosphere.GoalNet = root.Find("Goal netting").GetComponent<MeshFilter>();
+            atmosphere.Standard = root.Find("Supporter flag").GetComponent<MeshFilter>();
+            var flagRenderer = atmosphere.Standard.GetComponent<MeshRenderer>();
+            atmosphere.FlagMaterial = flagRenderer.sharedMaterial;
+            flagRenderer.enabled = false;
             return root.gameObject;
+        }
+
+        static void BuildFloodlights(Transform root, Paint paint)
+        {
+            var steel = new Geometry();
+            var lamps = new Geometry();
+            foreach (int x in new[] { -1, 1 })
+            foreach (int z in new[] { -1, 1 })
+            {
+                Vector3 center = new Vector3(x * 22, 0, z * 25);
+                steel.Tube(center, center + Vector3.up * 10, .12f, 8);
+                steel.Box(center + Vector3.up * 10, new Vector3(2.8f, 1.0f, .24f));
+                for (int bank = 0; bank < 4; bank++)
+                for (int row = 0; row < 2; row++)
+                    lamps.Box(center + new Vector3((bank - 1.5f) * .65f, 9.79f + .43f * row, -.16f * z),
+                        new Vector3(.57f, .31f, .09f));
+            }
+            steel.Bake("Light towers", root, paint(new Color32(54, 73, 83, 255)));
+            lamps.Bake("Floodlight lenses", root, paint(new Color32(248, 232, 193, 255)), false);
+        }
+
+        static void BuildSupporterFlag(Transform root, Paint paint)
+        {
+            var cloth = new Geometry();
+            cloth.Tube(Vector3.zero, Vector3.up * 1.55f, .015f, 5);
+            Vector3 Edge(float t, float y) => new Vector3(.95f * t, y - t * .16f,
+                .12f * Mathf.Sin(t * 6) + .11f * t);
+            for (int i = 0; i < 5; i++)
+            {
+                float a = i / 5f, b = (i + 1) / 5f;
+                var lowA = Edge(a, .98f); var highA = Edge(a, 1.52f);
+                var lowB = Edge(b, .98f); var highB = Edge(b, 1.52f);
+                cloth.Quad(lowA, highA, highB, lowB);
+                cloth.Quad(lowB, highB, highA, lowA);
+            }
+            Material flag = paint(new Color32(32, 172, 163, 255));
+            flag.enableInstancing = true;
+            cloth.Bake("Supporter flag", root, flag, false);
         }
 
         static void BuildMarkings(Transform parent, Material white)
@@ -206,12 +252,15 @@ namespace MiniFootball
                 {
                     float x = Mathf.Lerp(-GoalHalf, GoalHalf, i / 32f);
                     net.Tube(Front(x, GoalHeight), Rear(x, GoalHeight), .010f, 3);
-                    net.Tube(Rear(x, GoalHeight), Rear(x, .015f), .010f, 3);
+                    for (int rib = 0; rib < 10; rib++)
+                        net.Tube(Rear(x, Mathf.Max(.015f, rib * GoalHeight / 10f)), Rear(x, (rib + 1) * GoalHeight / 10f), .010f, 3);
                 }
                 for (int row = 0; row <= 10; row++)
                 {
                     float y = Mathf.Max(.015f, row * GoalHeight / 10f);
-                    net.Tube(Rear(-GoalHalf, y), Rear(GoalHalf, y), .010f, 3);
+                    for (int column = 0; column < 32; column++)
+                        net.Tube(Rear(Mathf.Lerp(-GoalHalf, GoalHalf, column / 32f), y),
+                            Rear(Mathf.Lerp(-GoalHalf, GoalHalf, (column + 1) / 32f), y), .010f, 3);
                 }
                 for (int r = 0; r < 6; r++)
                 {
