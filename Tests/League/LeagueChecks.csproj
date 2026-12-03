@@ -9,5 +9,8 @@
     <Compile Include="../../Assets/MiniFootball/FootballTactics.cs" Link="FootballTactics.cs" />
     <Compile Include="../../Assets/MiniFootball/MatchRules.cs" Link="MatchRules.cs" />
     <Compile Include="../../Assets/MiniFootball/League.cs" Link="League.cs" />
+    <Compile Include="../../Assets/MiniFootball/Career.cs" Link="Career.cs" />
+    <Compile Include="../../Assets/MiniFootball/BallDelivery.cs" Link="BallDelivery.cs" />
+    <Compile Include="../../Assets/MiniFootball/MatchNumbers.cs" Link="MatchNumbers.cs" />
   </ItemGroup>
 </Project>

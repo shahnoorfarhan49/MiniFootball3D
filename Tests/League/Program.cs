@@ -85,3 +85,7 @@ Console.WriteLine("Pitch boundary checks passed for both ends, last touches, the
 
 TacticsChecks.Run();
 Console.WriteLine("Tactics checks passed for attacking shape, pressing, pass selection, interception and goalkeeping.");
+
+DisciplineChecks.Run();
+DeliveryChecks.Run();
+CareerChecks.Run();
