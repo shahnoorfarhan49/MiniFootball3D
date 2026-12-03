@@ -229,6 +229,12 @@ namespace MiniFootball
 
         public void Input(Keyboard keys)
         {
+            if (IntroActive)
+            {
+                if (keys != null && (keys.spaceKey.wasPressedThisFrame || keys.enterKey.wasPressedThisFrame))
+                    openingTime = OpeningDuration;
+                return;
+            }
             aimInput = UserAim(keys);
             sprintInput = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
             if (keys == null || Finished || phase == Phase.Celebration) return;
@@ -271,6 +277,11 @@ namespace MiniFootball
         public void Tick(float dt)
         {
             if (Finished) return;
+            if (IntroActive)
+            {
+                openingTime = Mathf.Min(openingTime + dt, OpeningDuration);
+                return;
+            }
             noticeTime -= dt;
             if (noticeTime <= 0) Notice = "";
             for (int i = 0; i < SideSize; i++)
@@ -891,6 +902,26 @@ namespace MiniFootball
             }
         }
 
-        public void UpdateCamera(bool immediate = false) => broadcast.Track(selected, immediate);
+        const float OpeningDuration = 3.5f;
+        float openingTime;
+        bool cameraJoined;
+        public bool IntroActive => openingTime < OpeningDuration;
+        public string VenueName => "Riverside Stadium";
+
+        public void UpdateCamera(bool immediate = false)
+        {
+            if (IntroActive)
+            {
+                float t = Mathf.SmoothStep(0, 1, openingTime / OpeningDuration);
+                Vector3 focus = Vector3.Lerp(new Vector3(0, 1.2f, -6), ball.position, t);
+                Vector3 offset = Vector3.Lerp(new Vector3(-11, 13, -22),
+                    new Vector3(-18.3f, MatchPresentation.CameraHeight, -2.8f), t);
+                camera.transform.SetPositionAndRotation(focus + offset, Quaternion.LookRotation(-offset));
+                camera.fieldOfView = Mathf.Lerp(62, 44, t);
+                return;
+            }
+            broadcast.Track(selected, immediate || !cameraJoined);
+            cameraJoined = true;
+        }
     }
 }
