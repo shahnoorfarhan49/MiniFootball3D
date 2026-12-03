@@ -100,7 +100,18 @@ namespace MiniFootball
                 Array.Copy(rotation, 1, rotation, 2, 6);
                 rotation[1] = last;
             }
+            season.Career = Career.Open();
             return season;
+        }
+
+        public static Season RenewSeason(Season previous)
+        {
+            var next = NewSeason(previous.ClubName, previous.Primary, previous.Trim, previous.Badge, previous.Squad, previous.Fictional);
+            next.Career = Career.NextYear(previous.Career);
+            next.Format = previous.Format;
+            next.Shape = previous.Shape;
+            next.Difficulty = previous.Difficulty;
+            return next;
         }
 
         public static Standing[] Table(Season season)
@@ -135,6 +146,7 @@ namespace MiniFootball
                 season.Goals[id] += goals[id];
                 season.Assists[id] += assists[id];
             }
+            Career.SettleLeague(season, userFixture, userGoals, opponentGoals, appearances, goals, assists);
             foreach (Fixture fixture in season.Fixtures.Where(f => f.Round == userFixture.Round && !f.Played))
             {
                 fixture.HomeGoals = SimulateTeam(season, fixture.Home);
@@ -143,7 +155,7 @@ namespace MiniFootball
             }
         }
 
-        static int SimulateTeam(Season season, int club)
+        internal static int SimulateTeam(Season season, int club)
         {
             int[] starters = Squad(season, club).Take(season.PlayersPerSide).ToArray();
             foreach (int id in starters) season.Appearances[id]++;
@@ -195,7 +207,7 @@ namespace MiniFootball
                     if (played != 0 && played != 4) return null;
                     if (played == 4 && round > 0 && season.Fixtures.Any(f => f.Round == round - 1 && !f.Played)) return null;
                 }
-                return season;
+                return Career.Load(season) ? season : null;
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException)
             {
@@ -208,6 +220,7 @@ namespace MiniFootball
     [Serializable]
     public sealed class Season
     {
+        public ClubCareer Career;
         public int Version = 1;
         public string ClubName;
         public int Primary, Trim, Badge;
@@ -227,7 +240,7 @@ namespace MiniFootball
     [Serializable]
     public sealed class Fixture
     {
-        public int Round, Home, Away, HomeGoals, AwayGoals;
+        public int Round, Home, Away, HomeGoals, AwayGoals, CupAttempt;
         public bool Played;
     }
 
