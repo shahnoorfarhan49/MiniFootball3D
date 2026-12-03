@@ -55,6 +55,15 @@ namespace MiniFootball
                 ? RestartKind.Penalty : RestartKind.FreeKick;
         }
 
+        // A restart cannot score directly into the taker's own goal. Throws and
+        // indirect free kicks also require a second player to touch the ball before scoring.
+        public static RestartKind DirectGoal(RestartKind restart, bool opponentsGoal)
+        {
+            if (!opponentsGoal) return RestartKind.Corner;
+            return restart == RestartKind.ThrowIn || restart == RestartKind.IndirectFreeKick
+                ? RestartKind.GoalKick : RestartKind.Goal;
+        }
+
         public static bool OffsideApplies(int playersPerTeam, RestartKind delivery)
             => playersPerTeam == 6 && delivery != RestartKind.ThrowIn && delivery != RestartKind.Corner
                 && delivery != RestartKind.GoalKick;

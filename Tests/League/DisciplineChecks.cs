@@ -33,6 +33,13 @@ static class DisciplineChecks
         Check(!MatchRules.AheadOfOffsideLine(11, 6, 11), "Level with the defender.");
         Check(!MatchRules.AheadOfOffsideLine(9, 10, 8), "Behind the ball.");
         Check(!MatchRules.AheadOfOffsideLine(-1, -6, -3), "Own half.");
+        foreach (RestartKind restart in Enum.GetValues<RestartKind>())
+        {
+            Check(MatchRules.DirectGoal(restart, false) == RestartKind.Corner, "Direct own goal awards a corner.");
+            bool indirect = restart == RestartKind.ThrowIn || restart == RestartKind.IndirectFreeKick;
+            Check(MatchRules.DirectGoal(restart, true) == (indirect ? RestartKind.GoalKick : RestartKind.Goal),
+                "Direct restart goal eligibility.");
+        }
         Console.WriteLine("Discipline checks passed for tackles, cards, penalty areas and offside.");
     }
 }

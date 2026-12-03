@@ -522,7 +522,7 @@ namespace MiniFootball
             if (a.Action == FootballAction.Jump)
             {
                 if (carrier != null || distance > .83f || ball.position.y < 1.05f || ball.position.y > 2.1f) return;
-                if (OffsideAtTouch(a, a.Position)) return;
+                if (IllegalTouch(a, a.Position)) return;
                 MarkOffsidePositions(a, RestartKind.None);
                 Vector3 towardGoal = Flat(new Vector3(0, 0, Sign(a) * FootballArt.HalfLength) - a.Position);
                 if (Vector3.Dot(a.Actor.forward, towardGoal.normalized) > .76f && towardGoal.magnitude < 11f)
@@ -549,8 +549,7 @@ namespace MiniFootball
             carrier = null;
             freeTime = 0;
             Touch(a);
-            if (restart && (restartKind == RestartKind.ThrowIn || restartKind == RestartKind.IndirectFreeKick))
-                indirectTaker = a.Id;
+            if (restart) restartPlayer = a.Id;
             if (a.PassTarget != null)
             {
                 assistId = a.Id;
@@ -568,7 +567,7 @@ namespace MiniFootball
         void Touch(Athlete a)
         {
             Numbers.Touch(a.Team);
-            if (a.Id != indirectTaker) indirectTaker = -1;
+            if (a.Id != restartPlayer) restartPlayer = -1;
             lastTeam = a.Team;
             lastId = a.Id;
             if (assistTeam != a.Team) assistId = -1;
@@ -576,7 +575,7 @@ namespace MiniFootball
 
         void Claim(Athlete a)
         {
-            if (OffsideAtTouch(a, a.Position)) return;
+            if (IllegalTouch(a, a.Position)) return;
             offsideCandidates = 0;
             Numbers.Gain(a.Team, a.Id);
             carrier = a;
@@ -670,7 +669,7 @@ namespace MiniFootball
                 normal = outward;
                 blocker = player;
             }
-            if (blocker == null || OffsideAtTouch(blocker, hit)) return;
+            if (blocker == null || IllegalTouch(blocker, hit)) return;
             ball.position = hit;
             ball.linearVelocity = blocker.Velocity + Vector3.Reflect(ball.linearVelocity - blocker.Velocity, normal) * .43f;
             ball.angularVelocity *= .45f;
@@ -688,13 +687,14 @@ namespace MiniFootball
             if (result.Kind == RestartKind.Goal)
             {
                 int scoringTeam = result.Team;
-                // A direct goal from a throw-in or indirect free kick is disallowed.
-                if (indirectTaker >= 0)
+                if (restartPlayer >= 0)
                 {
-                    bool intoOpponentsGoal = lastTeam == scoringTeam;
-                    var kind = intoOpponentsGoal ? RestartKind.GoalKick : RestartKind.Corner;
-                    BeginRestart(kind, 1 - lastTeam, new Vector3(now.x, 0, result.Z));
-                    return true;
+                    var decision = MatchRules.DirectGoal(restartKind, lastTeam == scoringTeam);
+                    if (decision != RestartKind.Goal)
+                    {
+                        BeginRestart(decision, 1 - lastTeam, new Vector3(now.x, 0, result.Z));
+                        return true;
+                    }
                 }
                 MatchAudio.Cheer();
                 if (scoringTeam == 0) UserScore++; else OpponentScore++;
@@ -727,7 +727,7 @@ namespace MiniFootball
             return true;
         }
 
-        int indirectTaker = -1;
+        int restartPlayer = -1;
         float readyTime;
 
         void FreezeBall(Vector3 point)
@@ -751,7 +751,7 @@ namespace MiniFootball
             offsideCandidates = 0;
             restartKind = kind;
             carrier = null;
-            indirectTaker = -1;
+            restartPlayer = -1;
             assistId = -1;
             assistTeam = -1;
             freeTime = 0;
@@ -774,7 +774,7 @@ namespace MiniFootball
             {
                 case RestartKind.IndirectFreeKick:
                 case RestartKind.FreeKick:
-                    label = kind == RestartKind.IndirectFreeKick ? "Offside · indirect free kick" : "Free kick";
+                    label = kind == RestartKind.IndirectFreeKick ? "Indirect free kick" : "Free kick";
                     restartSpot = new Vector3(Mathf.Clamp(linePoint.x, -HalfWidth + .25f, HalfWidth - .25f), 0,
                         Mathf.Clamp(linePoint.z, -HalfLength + .6f, HalfLength - .6f));
                     taker = Nearest(team, restartSpot, false);

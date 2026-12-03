@@ -67,11 +67,18 @@ namespace MiniFootball
                     offsideCandidates |= 1UL << teammate.Id;
         }
 
-        bool OffsideAtTouch(Athlete player, Vector3 point)
+        bool IllegalTouch(Athlete player, Vector3 point)
         {
+            if (player.Id == restartPlayer)
+            {
+                BeginRestart(RestartKind.IndirectFreeKick, 1 - player.Team, point);
+                Announce("Second touch · " + Notice, float.PositiveInfinity);
+                return true;
+            }
             if ((offsideCandidates & (1UL << player.Id)) == 0) return false;
             offsides[player.Team]++;
             BeginRestart(RestartKind.IndirectFreeKick, 1 - player.Team, point);
+            Announce("Offside · " + Notice, float.PositiveInfinity);
             return true;
         }
 

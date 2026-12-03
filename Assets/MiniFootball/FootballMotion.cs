@@ -64,6 +64,7 @@ namespace MiniFootball
 
         Animator rig;
         FootballAction action;
+        double actionStart;
         bool playingAction, pendingContact, contactReached;
         float velocity, turn;
         Plant left, right;
@@ -96,6 +97,7 @@ namespace MiniFootball
         public void Play(FootballAction nextAction)
         {
             action = nextAction;
+            actionStart = Time.timeAsDouble;
             contactReached = false;
             playingAction = true;
             pendingContact = action != FootballAction.Celebrate;
@@ -112,7 +114,22 @@ namespace MiniFootball
 
         public bool ConsumeContact()
         {
-            if (!pendingContact || !contactReached) return false;
+            if (!pendingContact) return false;
+            if (!contactReached)
+            {
+                AnimatorStateInfo pose = rig.GetCurrentAnimatorStateInfo(0);
+                if (rig.IsInTransition(0))
+                {
+                    AnimatorStateInfo next = rig.GetNextAnimatorStateInfo(0);
+                    if (next.fullPathHash == Actions[(int)action]) pose = next;
+                }
+                bool atContact = pose.fullPathHash == Actions[(int)action] &&
+                    pose.normalizedTime >= MotionTiming.ContactPhase(action);
+                // If an Animator transition suppresses the event, release on the
+                // evaluated contact pose. A skipped gesture may never become current.
+                if (!atContact && Time.timeAsDouble - actionStart < MotionTiming.Duration(action)) return false;
+                contactReached = true;
+            }
             pendingContact = false;
             return true;
         }
