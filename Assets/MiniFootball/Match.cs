@@ -620,8 +620,8 @@ namespace MiniFootball
             float speed = carrier.Velocity.magnitude;
             // A sequence of short toe touches leaves the physical ball free between contacts.
             float reach = carrier.AwaitContact ? .43f : .41f + speed * .047f;
-            float side = Mathf.Sin(holdTime * (6 + speed * .6f)) * .085f;
-            Vector3 target = carrier.Position + forward * reach + carrier.Actor.right * side;
+            float lateralOffset = Mathf.Sin(holdTime * (6 + speed * .6f)) * .085f;
+            Vector3 target = carrier.Position + forward * reach + carrier.Actor.right * lateralOffset;
             Vector3 correction = Flat(target - ball.position) * (speed > 3 ? 5.2f : 7.6f);
             if (touchDelay <= 0 || carrier.AwaitContact)
             {
