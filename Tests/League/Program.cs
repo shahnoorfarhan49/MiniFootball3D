@@ -89,3 +89,5 @@ Console.WriteLine("Tactics checks passed for attacking shape, pressing, pass sel
 DisciplineChecks.Run();
 DeliveryChecks.Run();
 CareerChecks.Run();
+
+if (args.Contains("--profile")) TacticsChecks.Profile();

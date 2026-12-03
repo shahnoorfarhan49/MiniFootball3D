@@ -12,6 +12,12 @@ Draft PR #2 at `819fdad` supplied the playable five-a-side game, six-player squa
 | Player model and animation | `Tools/Art/build_athlete.py`, `AthleteAppearance.cs`, `FootballMotion.cs`, `Editor/AthleteModel.cs`, `Editor/FootballAnimatorBuilder.cs` |
 | Venue, camera, settings, sound and UI | `FootballArt.cs`, `VenueAtmosphere.cs`, `BroadcastCamera.cs`, `MatchPresentation.cs`, `MatchAudio.cs`, `FootballGame*.cs` |
 
+## Cloud verification
+
+The .NET 8 Release harness passed the league/save, boundary, tactics, discipline, delivery, statistics and career checks. All 33 tracked C# files passed syntax parsing. Blender reimported the 21-bone FBX, including body meshes of 6,209 and 2,995 triangles. All six original PCM clips decoded successfully.
+
+To measure the six-a-side tactical planner alone, run `dotnet run --project Tests/League/LeagueChecks.csproj -c Release -- --profile`. After 5,000 warm-up decisions, one Linux cloud run took 250.3 ms for 50,000 decisions and allocated zero managed bytes on the measured thread. This measurement covers the CPU planner only. The Windows full-game frame-time and memory checks follow below.
+
 ## Windows acceptance
 
 Use Unity **6000.5.8f1** and a copy of the existing season at `%USERPROFILE%\AppData\LocalLow\DefaultCompany\MiniFootball3D\mini-football-season.json`. Record the Git commit, Unity version, GPU and driver, installed RAM, preset and output resolution with each run.

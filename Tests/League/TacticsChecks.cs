@@ -58,6 +58,30 @@ internal static class TacticsChecks
         Require(season.Appearances.Sum() == 36, "Three simulated six-a-side games must record 36 appearances.");
     }
 
+    // A standalone CPU measurement of the production planner. Rendering and Unity physics
+    // are outside this executable. Keep warm-up and output allocations outside the sample.
+    public static void Profile()
+    {
+        var planner = Formation(6, TacticalShape.Attacking, FootballDifficulty.Elite);
+        void Decide(int i)
+        {
+            int owner = i % 3 - 1;
+            int slot = i % 5 + 1;
+            var position = new Vector2(9 * MathF.Sin(i * .13f), 16 * MathF.Cos(i * .09f));
+            planner.Decide(position, new Vector2(1, -4), .2f, 0, owner, owner < 0 ? -1 : slot, .6f, -1);
+        }
+
+        for (int i = 0; i < 5000; i++) Decide(i);
+        const int count = 50000;
+        var timer = new System.Diagnostics.Stopwatch();
+        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        timer.Start();
+        for (int i = 0; i < count; i++) Decide(i);
+        timer.Stop();
+        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        Console.WriteLine($"6v6 tactical planner: {count} decisions, {timer.Elapsed.TotalMilliseconds:F1} ms, {bytes} managed bytes on the measured thread.");
+    }
+
     public static void Run()
     {
         SixASide();
