@@ -195,6 +195,8 @@ namespace MiniFootball
 
         void Replace(Athlete player, ref int bench)
         {
+            tactics.ResetReturnRun();
+            decisionIn = 0;
             if (player == carrier && phase == Phase.Live) carrier = null;
             int oldId = player.Id;
             Dress(player, bench);
@@ -550,6 +552,13 @@ namespace MiniFootball
             freeTime = 0;
             Touch(a);
             if (restart) restartPlayer = a.Id;
+            // Commit a one-two at ball contact. A shot, clearance or misdirected manual
+            // pass ends the combination and releases the supporting players.
+            if (!restart && a.PassTarget != null && !a.PassTarget.SentOff && a.Action == FootballAction.Pass &&
+                Vector3.Dot(a.ActionDirection, Flat(a.PassTarget.Position - a.Position).normalized) > .65f)
+                tactics.TrackPass(a.Team, a.Slot, a.PassTarget.Slot, PlanarPoint(a.Position), PlanarPoint(a.PassTarget.Position));
+            else
+                tactics.ResetReturnRun();
             if (a.PassTarget != null)
             {
                 assistId = a.Id;
@@ -566,6 +575,7 @@ namespace MiniFootball
 
         void Touch(Athlete a)
         {
+            tactics.TouchBy(a.Team, a.Slot);
             Numbers.Touch(a.Team);
             if (a.Id != restartPlayer) restartPlayer = -1;
             lastTeam = a.Team;
@@ -745,6 +755,7 @@ namespace MiniFootball
 
         void BeginRestart(RestartKind kind, int team, Vector3 linePoint)
         {
+            tactics.ResetReturnRun();
             Numbers.Loose();
             phase = Phase.Restart;
             MatchAudio.Whistle();

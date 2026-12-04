@@ -58,6 +58,111 @@ internal static class TacticsChecks
         Require(season.Appearances.Sum() == 36, "Three simulated six-a-side games must record 36 appearances.");
     }
 
+    static void OneTwo(int size, int team)
+    {
+        int sign = team == 0 ? 1 : -1;
+        var tactics = Formation(size);
+        Vector2 passFrom = new Vector2(-2, -4) * sign;
+        Vector2 wall = new Vector2(4, -2) * sign;
+        tactics.Players[team, 2].Position = passFrom;
+        tactics.Players[team, 3].Position = wall;
+        for (int i = 0; i < size; i++)
+            tactics.Players[1 - team, i].Position = new Vector2(9, 14 + i * .45f) * sign;
+
+        void Pass() => tactics.TrackPass(team, 2, 3, passFrom, wall);
+        void Receive() => tactics.Decide(wall, Vector2.Zero, .15f, 0, team, 3, .31f, -1);
+        bool ReturnSelected() => tactics.Plans[team, 3].Action == Play.Pass && tactics.Plans[team, 3].Receiver == 2;
+
+        Pass();
+        Vector2 path = Vector2.Normalize(wall - passFrom);
+        tactics.Decide(passFrom + path, path * 8f, .15f, 0, -1, -1, 0, -1);
+        Require((tactics.Plans[team, 2].Target.Y - passFrom.Y) * sign >= 5 && tactics.Plans[team, 2].Sprint,
+            "The passer must run beyond the ball while the original delivery is still travelling.");
+        Require((tactics.Plans[team, 1].Target.Y - passFrom.Y) * sign <= -2.4f &&
+            Math.Abs(tactics.Plans[team, 1].Target.X) < 7.2f, "A teammate should provide central turnover cover.");
+        Require(Vector2.Dot(tactics.Plans[team, 3].Target - passFrom, path) > 2f,
+            "The wall player should anticipate the arriving pass.");
+
+        tactics.TouchBy(team, 3);
+        Receive();
+        Require(!ReturnSelected(), "Wait for the passer to move before returning the ball.");
+        Vector2 run = passFrom + new Vector2(0, 3 * sign);
+        tactics.Players[team, 2].Position = run;
+        Receive();
+        Require(ReturnSelected(), "An open return lane should trigger a timed one-two.");
+        Vector2 originalDefender = tactics.Players[1 - team, 1].Position;
+        tactics.Players[1 - team, 1].Position = (wall + run) * .5f;
+        Receive();
+        Require(!ReturnSelected(), "A defender blocking the return pass must stop the combination.");
+        tactics.Players[1 - team, 1].Position = originalDefender;
+        tactics.TrackPass(team, 3, 2, wall, run);
+        Receive();
+        Require(!ReturnSelected(), "A completed return should release the supporting players.");
+
+        Pass();
+        tactics.Advance(2.8f);
+        Receive();
+        Require(!ReturnSelected(), "Expired runs should revert to ordinary possession.");
+        Pass();
+        tactics.TouchBy(1 - team, 4);
+        Receive();
+        Require(!ReturnSelected(), "An opposing touch must break the combination.");
+        Pass();
+        tactics.TouchBy(team, 4);
+        Receive();
+        Require(!ReturnSelected(), "An unintended teammate's touch must break the combination.");
+        Pass();
+        tactics.ResetReturnRun();
+        Receive();
+        Require(!ReturnSelected(), "A restart must clear the pending return.");
+        Pass();
+        tactics.Players[team, 2].SentOff = true;
+        Receive();
+        Require(!ReturnSelected(), "An unavailable runner must never receive the return.");
+    }
+
+    static void OffsideTrap(int size, int team)
+    {
+        int sign = team == 0 ? 1 : -1;
+        var tactics = Formation(size);
+        Vector2 start = new Vector2(-3, -.5f) * sign;
+        Vector2 wall = new Vector2(3, 1) * sign;
+        tactics.Players[team, 2].Position = start;
+        tactics.Players[team, 3].Position = wall;
+        tactics.Players[1 - team, 0].Position = new Vector2(0, 17) * sign;
+        for (int i = 1; i < size; i++)
+            tactics.Players[1 - team, i].Position = new Vector2(9, 2) * sign;
+        tactics.TrackPass(team, 2, 3, start, wall);
+        tactics.Decide(wall, Vector2.Zero, .15f, 0, team, 3, .31f, -1);
+        float targetDepth = tactics.Plans[team, 2].Target.Y * sign;
+        Require(size == 6 ? targetDepth < 2f : targetDepth > 4f, "Time the run against the offside line only in six-a-side.");
+        tactics.Players[team, 2].Position = new Vector2(-3, 4) * sign;
+        tactics.Decide(wall, Vector2.Zero, .15f, 0, team, 3, .31f, -1);
+        bool passed = tactics.Plans[team, 3].Action == Play.Pass && tactics.Plans[team, 3].Receiver == 2;
+        Require(passed == (size == 5), "AI must respect the current format's offside rule before returning the ball.");
+    }
+
+    static void DefensiveCover(int team)
+    {
+        int sign = team == 0 ? 1 : -1;
+        var tactics = Formation();
+        int attack = 1 - team;
+        tactics.Players[team, 3].SentOff = tactics.Players[team, 4].SentOff = true;
+        tactics.Players[attack, 1].SentOff = tactics.Players[attack, 3].SentOff = true;
+        tactics.Players[attack, 2].Position = Vector2.Zero;
+        tactics.Players[attack, 4].Position = new Vector2(7, -6) * sign;
+        tactics.Players[team, 2].Position = new Vector2(0, -.9f) * sign;
+        tactics.Decide(Vector2.Zero, Vector2.Zero, .15f, 0, attack, 2, .2f, -1);
+        Vector2 holding = tactics.Plans[team, 1].Target;
+        tactics.Players[team, 2].Position = new Vector2(0, .9f) * sign;
+        tactics.Decide(Vector2.Zero, Vector2.Zero, .15f, 0, attack, 2, .2f, -1);
+        Vector2 covering = tactics.Plans[team, 1].Target;
+        Require(Math.Abs(covering.X) < Math.Abs(holding.X) - .5f && covering.Y * sign < 0,
+            "When the first presser is beaten the covering back should narrow the central channel.");
+        Require(tactics.Plans[team, 2].Action == Play.Tackle && tactics.Plans[team, 1].Action == Play.Move,
+            "The covering defender should keep tracking their lane while the primary presser challenges.");
+    }
+
     // A standalone CPU measurement of the production planner. Rendering and Unity physics
     // are outside this executable. Keep warm-up and output allocations outside the sample.
     public static void Profile()
@@ -87,6 +192,11 @@ internal static class TacticsChecks
         SixASide();
         for (int team = 0; team < 2; team++)
         {
+            OneTwo(5, team);
+            OneTwo(6, team);
+            OffsideTrap(5, team);
+            OffsideTrap(6, team);
+            DefensiveCover(team);
             int other = 1 - team;
             int sign = team == 0 ? 1 : -1;
             var tactics = Formation();

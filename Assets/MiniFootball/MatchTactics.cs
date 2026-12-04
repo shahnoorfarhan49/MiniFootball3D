@@ -30,6 +30,7 @@ namespace MiniFootball
 
         void PlanTactics(float dt)
         {
+            tactics.Advance(dt);
             decisionIn -= dt;
             decisionAge += dt;
             if (decisionIn > 0 && carrier == lastDecisionCarrier) return;
