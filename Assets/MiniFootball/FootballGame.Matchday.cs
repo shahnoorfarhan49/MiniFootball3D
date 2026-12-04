@@ -161,6 +161,7 @@ namespace MiniFootball
             int replay = ChoiceRow(503, "Goal replays", ReplayLabels, MatchPresentation.Replays ? 1 : 0);
             if ((replay == 1) != MatchPresentation.Replays) MatchPresentation.Replays = replay == 1;
             if (Button(R(443, 625, 385, 49), "Laptop · Low / 720p / 30 FPS")) MatchPresentation.ApplyLaptopPreset();
+            if (Button(R(115, 625, 297, 49), "Controls")) { OpenControls(); return; }
             if (Button(R(903, 625, 262, 49), settingsReturn == ScreenPage.Pause ? "Back to pause menu" : "Main menu", true)) page = settingsReturn;
         }
 
@@ -185,7 +186,7 @@ namespace MiniFootball
                 Label(R(82, 460, 655, 32), CompetitionTitle + "    /    " + match.VenueName, small, Accent);
                 Label(R(82, 498, 650, 53), MatchTeam(0), heading);
                 Label(R(82, 551, 650, 53), MatchTeam(1), heading);
-                Label(R(82, 602, 655, 24), "Space to skip introduction", small, Muted);
+                Label(R(82, 602, 655, 24), FootballControls.Hint(FootballButton.GroundPass) + " to skip introduction", small, Muted);
                 return;
             }
             Fill(R(35, 26, 424, 87), Background);
@@ -280,9 +281,9 @@ namespace MiniFootball
                 for (int slot = 1; slot < match.SideSize; slot++)
                     if (Button(R(97,248+slot*47-47,479,40),"Replace " + ActiveSeason.Player(match.StarterId(slot)),false,match.CanSub(slot))) match.Substitute(slot);
             }
-            Label(R(97,457,480,27),"WASD move / aim    ·    Shift sprint    ·    Q switch",small,Muted);
-            Label(R(97,489,480,27),"J pass    ·    U through    ·    I loft    ·    L tackle",small,Muted);
-            Label(R(97,521,485,27),"Hold K shoot    ·    C + K curl    ·    Space feint    ·    E knock-on",small,Muted);
+            Label(R(97,451,480,36),"Pass   " + FootballControls.Hint(FootballButton.GroundPass),small,Muted);
+            Label(R(97,489,480,36),"Hold to shoot   " + FootballControls.Hint(FootballButton.Shoot),small,Muted);
+            Label(R(97,527,480,36),"Switch player   " + FootballControls.Hint(FootballButton.Switch),small,Muted);
             Label(R(646,140,535,40),"Match statistics",heading);
             Label(R(646,192,263,32),MatchTeam(0),small,Accent);
             Label(R(913,192,264,32),MatchTeam(1),small,Text,TextAnchor.MiddleRight);

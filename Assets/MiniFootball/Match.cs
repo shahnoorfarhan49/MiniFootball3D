@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 using UnityEngine;
-using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 using static MiniFootball.FootballArt;
 
 namespace MiniFootball
@@ -59,6 +59,7 @@ namespace MiniFootball
         int lastTeam, lastId = -1, assistId = -1, assistTeam = -1, concedingTeam;
         float holdTime, noticeTime, touchDelay, freeTime, phaseTime;
         bool charging, restartReady, sprintInput;
+        ButtonControl shotButton;
         Vector3 aimInput;
         Phase phase;
         RestartKind restartKind;
@@ -212,7 +213,7 @@ namespace MiniFootball
         static int Sign(Athlete athlete) => athlete.Team == 0 ? 1 : -1;
         static Vector3 Flat(Vector3 value) => new Vector3(value.x, 0, value.z);
         void Announce(string message, float duration) { Notice = message; noticeTime = duration; }
-        void CancelCharge() { charging = false; ShotCharge = 0; }
+        void CancelCharge() { charging = false; ShotCharge = 0; shotButton = null; }
 
         public void ClearInput()
         {
@@ -221,58 +222,61 @@ namespace MiniFootball
             CancelCharge();
         }
 
-        Vector3 UserAim(Keyboard keys)
+        Vector3 UserAim()
         {
-            if (keys == null) return Vector3.zero;
-            float x = (keys.dKey.isPressed ? 1 : 0) - (keys.aKey.isPressed ? 1 : 0);
-            float z = (keys.wKey.isPressed ? 1 : 0) - (keys.sKey.isPressed ? 1 : 0);
-            return Vector3.ClampMagnitude(Flat(camera.transform.right).normalized * x + Flat(camera.transform.forward).normalized * z, 1);
+            Vector2 input = FootballControls.Move();
+            return Vector3.ClampMagnitude(Flat(camera.transform.right).normalized * input.x + Flat(camera.transform.forward).normalized * input.y, 1);
         }
 
-        public void Input(Keyboard keys)
+        public void Input()
         {
             if (IntroActive)
             {
-                if (keys != null && (keys.spaceKey.wasPressedThisFrame || keys.enterKey.wasPressedThisFrame))
-                    openingTime = OpeningDuration;
+                if (FootballControls.SkipIntro) openingTime = OpeningDuration;
                 return;
             }
-            aimInput = UserAim(keys);
-            sprintInput = keys != null && (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed);
-            if (keys == null || Finished || phase == Phase.Celebration) return;
+            aimInput = UserAim();
+            sprintInput = FootballControls.Held(FootballButton.Sprint);
+            if (Finished || phase == Phase.Celebration) return;
             if (phase == Phase.Restart && (!restartReady || taker.Team != 0 || taker.AwaitContact)) return;
-            if (keys.qKey.wasPressedThisFrame && phase == Phase.Live)
+            if (FootballControls.Pressed(FootballButton.Switch) && phase == Phase.Live)
             {
                 Athlete next = Nearest(0, Flat(ball.position) + Flat(ball.linearVelocity) * .16f, true, selected);
                 selected = next.Slot;
                 CancelCharge();
             }
             Athlete player = teams[0][selected];
-            if ((keys.jKey.wasPressedThisFrame || keys.uKey.wasPressedThisFrame || keys.iKey.wasPressedThisFrame) && CanPlay(player))
+            if ((FootballControls.Pressed(FootballButton.GroundPass) || FootballControls.Pressed(FootballButton.ThroughPass) || FootballControls.Pressed(FootballButton.LoftPass)) && CanPlay(player))
             {
                 CancelCharge();
                 if (phase == Phase.Restart && restartKind == RestartKind.Penalty) Shoot(player, .55f);
                 else
                 {
-                    PassType type = keys.uKey.wasPressedThisFrame ? PassType.Through :
-                        keys.iKey.wasPressedThisFrame ? PassType.Loft : PassType.Ground;
+                    PassType type = FootballControls.Pressed(FootballButton.ThroughPass) ? PassType.Through :
+                        FootballControls.Pressed(FootballButton.LoftPass) ? PassType.Loft : PassType.Ground;
                     Pass(player, null, type);
                 }
             }
-            if (keys.spaceKey.wasPressedThisFrame || keys.eKey.wasPressedThisFrame)
-                StartSkill(player, keys.eKey.wasPressedThisFrame);
-            if (keys.kKey.wasPressedThisFrame && CanPlay(player)) { charging = true; ShotCharge = .12f; }
-            if (charging && !CanPlay(player)) CancelCharge();
-            if (charging && keys.kKey.isPressed) ShotCharge = Mathf.Min(1, ShotCharge + Time.deltaTime * 1.45f);
-            if (charging && !keys.kKey.isPressed)
+            if (FootballControls.Pressed(FootballButton.Feint) || FootballControls.Pressed(FootballButton.KnockOn))
+                StartSkill(player, FootballControls.Pressed(FootballButton.KnockOn));
+            var shotPress = FootballControls.ShotPress();
+            if (!charging && shotPress != null && CanPlay(player))
+            {
+                charging = true;
+                ShotCharge = .12f;
+                shotButton = shotPress;
+            }
+            if (charging && (!CanPlay(player) || !shotButton.device.added)) CancelCharge();
+            if (charging && shotButton.isPressed) ShotCharge = Mathf.Min(1, ShotCharge + Time.deltaTime * 1.45f);
+            if (charging && !shotButton.isPressed)
             {
                 float power = ShotCharge;
                 CancelCharge();
                 if (phase == Phase.Restart && restartKind == RestartKind.ThrowIn) Pass(player);
-                else Shoot(player, power, keys.cKey.isPressed);
+                else Shoot(player, power, FootballControls.Held(FootballButton.Curl));
             }
-            if (phase == Phase.Live && keys.lKey.wasPressedThisFrame) Tackle(player);
-            if (phase == Phase.Live && keys.kKey.wasPressedThisFrame && carrier == null && ball.position.y > .9f &&
+            if (phase == Phase.Live && FootballControls.Pressed(FootballButton.Tackle)) Tackle(player);
+            if (phase == Phase.Live && shotPress != null && carrier == null && ball.position.y > .9f &&
                 (Flat(ball.position) - player.Position).sqrMagnitude < 3.2f) StartJump(player);
         }
 

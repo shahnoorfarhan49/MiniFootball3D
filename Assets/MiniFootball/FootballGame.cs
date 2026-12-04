@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace MiniFootball
 {
@@ -14,7 +13,7 @@ namespace MiniFootball
         public GameObject CharacterPrefab, BallPrefab;
         public Material HighlightMaterial;
 
-        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport }
+        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport, Controls }
         enum HubTab { Standings, Fixtures, Squad, Statistics, CareerDesk }
 
         static readonly Color Background = new Color32(12, 26, 31, 255);
@@ -45,7 +44,6 @@ namespace MiniFootball
         HubTab tab;
         Season season;
         Match match;
-        Keyboard Keys => Keyboard.current;
         string clubInput = "", feedback = "";
         int primary = 7, trim = 0, badge, selectedSlot = -1, fixtureRound, statsClub = League.UserClub;
         bool fictional, confirmReset, confirmExit, savedResult;
@@ -58,6 +56,7 @@ namespace MiniFootball
         void Awake()
         {
             Time.timeScale = 1;
+            FootballControls.Load();
             MatchPresentation.Initialize(MatchCamera);
             season = League.Load();
             SetBackdrop();
@@ -72,19 +71,21 @@ namespace MiniFootball
 
         void Update()
         {
-            if (page == ScreenPage.Teams && Keys?.escapeKey.wasPressedThisFrame == true) { page = teamReturn; return; }
-            if (page == ScreenPage.Tactics && Keys?.escapeKey.wasPressedThisFrame == true) { page = tacticsReturn; return; }
-            if (page == ScreenPage.Settings && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (page == ScreenPage.Controls) { UpdateControls(); return; }
+            bool back = FootballControls.Pressed(FootballButton.Pause);
+            if (page == ScreenPage.Teams && back) { page = teamReturn; return; }
+            if (page == ScreenPage.Tactics && back) { page = tacticsReturn; return; }
+            if (page == ScreenPage.Settings && back)
             {
                 page = settingsReturn;
                 return;
             }
-            if (page == ScreenPage.Match && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (page == ScreenPage.Match && back)
             {
                 SetPause(true);
                 return;
             }
-            if (page == ScreenPage.Pause && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (page == ScreenPage.Pause && back)
             {
                 SetPause(false);
                 return;
@@ -98,7 +99,7 @@ namespace MiniFootball
                 CommitResult();
                 return;
             }
-            match.Input(Keys);
+            match.Input();
         }
 
         void FixedUpdate()
@@ -333,6 +334,7 @@ namespace MiniFootball
                     case ScreenPage.Main: MainMenu(); break;
                     case ScreenPage.Teams: TeamSelect(); break;
                     case ScreenPage.Tactics: TacticsScreen(); break;
+                    case ScreenPage.Controls: ControlsPanel(); break;
                     case ScreenPage.Settings: SettingsPanel(); break;
                     case ScreenPage.Create: CreateClub(); break;
                     case ScreenPage.Hub: Hub(); break;

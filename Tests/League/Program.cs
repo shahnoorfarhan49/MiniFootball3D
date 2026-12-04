@@ -80,6 +80,7 @@ finally
 
 Console.WriteLine("League checks passed: database, squad validation, schedule, scoring, tie-breakers, statistics and save round trip.");
 
+BindingChecks.Run();
 BoundaryChecks.Run();
 Console.WriteLine("Pitch boundary checks passed for both ends, last touches, the goal mouth and fast crossings.");
 
