@@ -15,11 +15,11 @@ namespace MiniFootball
         readonly Camera camera;
         readonly Transform ball;
         readonly Transform[] players;
-        readonly PoseTrack[] tracks;
+        PoseTrack[] tracks;
         readonly GameObject replay;
         Vector3 focus, focusRate, previousBall, ballVelocity;
         float sampleClock, liveZoomRate, goalTime, replayLength;
-        int written, next, scorer;
+        int written, next, scorer, readyTracks, nextReplayActor;
         bool showingGoal, playingReplay;
         public bool IsReplaying => playingReplay;
 
@@ -31,37 +31,64 @@ namespace MiniFootball
             readonly bool[] wasHidden;
             readonly Vector3[] positions;
             readonly Quaternion[] rotations;
-            readonly float[][] shapeWeights;
+            readonly Renderer[] replayRenderers;
             Transform[] copies;
             GameObject root;
 
             public PoseTrack(Transform actor)
             {
                 source = actor;
-                nodes = source.GetComponentsInChildren<Transform>(true);
                 originals = source.GetComponentsInChildren<Renderer>(true);
                 wasHidden = new bool[originals.Length];
+
+                // A replay needs one body/hair tier and only the bones and ancestors
+                // that place those renderers. Substitution constructs a fresh track.
+                var lowerTiers = new HashSet<Renderer>();
+                foreach (LODGroup group in source.GetComponentsInChildren<LODGroup>(true))
+                {
+                    LOD[] levels = group.GetLODs();
+                    for (int i = 1; i < levels.Length; i++)
+                        foreach (Renderer renderer in levels[i].renderers) lowerTiers.Add(renderer);
+                    if (levels.Length > 0)
+                        foreach (Renderer renderer in levels[0].renderers) lowerTiers.Remove(renderer);
+                }
+
+                var visible = new List<Renderer>();
+                var required = new HashSet<Transform> { source };
+                void Include(Transform leaf)
+                {
+                    while (leaf != null && required.Add(leaf)) leaf = leaf.parent;
+                }
+                foreach (Renderer renderer in originals)
+                {
+                    if (!renderer.gameObject.activeInHierarchy || lowerTiers.Contains(renderer) ||
+                        renderer.name == "Selection Marker") continue;
+                    if (renderer is SkinnedMeshRenderer skin)
+                    {
+                        Include(skin.rootBone);
+                        foreach (Transform bone in skin.bones) Include(bone);
+                    }
+                    else if (!(renderer is MeshRenderer) || !renderer.TryGetComponent(out MeshFilter _)) continue;
+                    Include(renderer.transform);
+                    visible.Add(renderer);
+                }
+                replayRenderers = visible.ToArray();
+
+                // Unity returns the hierarchy in depth-first order, including its root.
+                var hierarchy = new List<Transform>();
+                source.GetComponentsInChildren(true, hierarchy);
+                hierarchy.RemoveAll(node => !required.Contains(node));
+                nodes = hierarchy.ToArray();
                 positions = new Vector3[Samples * nodes.Length];
                 rotations = new Quaternion[positions.Length];
-                shapeWeights = new float[originals.Length][];
-                for (int i = 0; i < originals.Length; i++)
-                    if (originals[i] is SkinnedMeshRenderer skin && skin.sharedMesh != null && skin.sharedMesh.blendShapeCount > 0)
-                    {
-                        shapeWeights[i] = new float[skin.sharedMesh.blendShapeCount];
-                        for (int j = 0; j < shapeWeights[i].Length; j++) shapeWeights[i][j] = skin.GetBlendShapeWeight(j);
-                    }
             }
 
             public void Capture(int frame)
             {
                 int offset = frame * nodes.Length;
-                positions[offset] = source.position;
-                rotations[offset] = source.rotation;
+                source.GetPositionAndRotation(out positions[offset], out rotations[offset]);
                 for (int i = 1; i < nodes.Length; i++)
-                {
-                    positions[offset + i] = nodes[i].localPosition;
-                    rotations[offset + i] = nodes[i].localRotation;
-                }
+                    nodes[i].GetLocalPositionAndRotation(out positions[offset + i], out rotations[offset + i]);
             }
 
             public Vector3 Position(int frame) => positions[frame * nodes.Length];
@@ -81,22 +108,9 @@ namespace MiniFootball
                     map.Add(original, copy);
                 }
                 root = copies[0].gameObject;
-                // A single mesh tier suffices in the goal replay. Respect optional appearance pieces.
-                var excluded = new HashSet<Renderer>();
-                foreach (LODGroup group in source.GetComponentsInChildren<LODGroup>(true))
-                {
-                    LOD[] levels = group.GetLODs();
-                    for (int i = 1; i < levels.Length; i++)
-                        foreach (Renderer renderer in levels[i].renderers) excluded.Add(renderer);
-                    if (levels.Length > 0)
-                        foreach (Renderer renderer in levels[0].renderers) excluded.Remove(renderer);
-                }
                 var block = new MaterialPropertyBlock();
-                for (int i = 0; i < originals.Length; i++)
+                foreach (Renderer original in replayRenderers)
                 {
-                    Renderer original = originals[i];
-                    if (excluded.Contains(original) || !original.gameObject.activeInHierarchy ||
-                        original.name == "Selection Marker" || original is TrailRenderer) continue;
                     GameObject target = map[original.transform].gameObject;
                     Renderer copy;
                     if (original is SkinnedMeshRenderer skin)
@@ -104,13 +118,14 @@ namespace MiniFootball
                         var clone = target.AddComponent<SkinnedMeshRenderer>();
                         clone.sharedMesh = skin.sharedMesh;
                         clone.localBounds = skin.localBounds;
-                        clone.updateWhenOffscreen = true;
+                        clone.quality = skin.quality;
+                        clone.updateWhenOffscreen = false;
                         if (skin.rootBone != null) clone.rootBone = map[skin.rootBone];
                         Transform[] bones = skin.bones;
                         for (int j = 0; j < bones.Length; j++) bones[j] = bones[j] != null ? map[bones[j]] : null;
                         clone.bones = bones;
-                        if (shapeWeights[i] != null)
-                            for (int j = 0; j < shapeWeights[i].Length; j++) clone.SetBlendShapeWeight(j, shapeWeights[i][j]);
+                        for (int j = 0; j < skin.sharedMesh.blendShapeCount; j++)
+                            clone.SetBlendShapeWeight(j, skin.GetBlendShapeWeight(j));
                         copy = clone;
                     }
                     else if (original is MeshRenderer && original.TryGetComponent(out MeshFilter filter))
@@ -169,17 +184,15 @@ namespace MiniFootball
             MatchAudio.SetStadium(true);
             replay = new GameObject("Goal Replay");
             replay.SetActive(false);
-            tracks = new PoseTrack[players.Length + 1];
-            tracks[0] = new PoseTrack(ball);
-            for (int i = 0; i < players.Length; i++) tracks[i + 1] = new PoseTrack(players[i]);
             previousBall = ball.position;
         }
 
         public void SetPlayer(int index, Transform actor)
         {
             ResetSequence();
-            tracks[index + 1].Release();
             players[index] = actor;
+            if (index + 1 >= readyTracks) return;
+            tracks[index + 1].Release();
             tracks[index + 1] = new PoseTrack(actor);
         }
 
@@ -188,9 +201,22 @@ namespace MiniFootball
             if (showingGoal) return;
             if (!MatchPresentation.Replays)
             {
-                written = next = 0;
-                sampleClock = 0;
+                if (tracks != null)
+                {
+                    for (int i = 0; i < readyTracks; i++) tracks[i].Release();
+                    tracks = null;
+                    written = next = readyTracks = 0;
+                    sampleClock = 0;
+                }
                 return;
+            }
+            // Prepare one skeleton per physics step when recording starts or is re-enabled.
+            tracks ??= new PoseTrack[players.Length + 1];
+            if (readyTracks < tracks.Length)
+            {
+                tracks[readyTracks] = new PoseTrack(readyTracks == 0 ? ball : players[readyTracks - 1]);
+                readyTracks++;
+                if (readyTracks < tracks.Length) return;
             }
             sampleClock += dt;
             if (sampleClock < SamplePeriod) return;
@@ -208,10 +234,11 @@ namespace MiniFootball
         public float Goal(int scorerIndex)
         {
             VenueAtmosphere.Goal(ball.position);
-            if (MatchPresentation.Replays) Capture();
+            if (MatchPresentation.Replays && tracks != null && readyTracks == tracks.Length) Capture();
             showingGoal = true;
             scorer = Mathf.Clamp(scorerIndex, 0, players.Length - 1);
             goalTime = 0;
+            nextReplayActor = 0;
             replayLength = MatchPresentation.Replays && written >= 5 ? (written - 1) * SamplePeriod / PlaybackSpeed : 0;
             return CelebrationTime + replayLength;
         }
@@ -251,6 +278,10 @@ namespace MiniFootball
                     ReplayShot(goalTime - CelebrationTime);
                     return;
                 }
+                // Prepare one replay actor per celebration frame. The inactive replay
+                // container keeps these meshes hidden until the camera actually cuts.
+                if (replayLength > 0 && nextReplayActor < tracks.Length)
+                    tracks[nextReplayActor++].Build(replay.transform);
                 Vector3 center = players[scorer].position + Vector3.up * .95f;
                 var offset = new Vector3(-6.8f, 2.8f, -Mathf.Sign(center.z) * 5.2f);
                 Frame(center, offset, 37f, dt, immediate);

@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using Unity.Collections;
 using UnityEngine;
 
 namespace MiniFootball
@@ -108,18 +109,20 @@ namespace MiniFootball
                 Color.Lerp(skin,new Color32(128,53,56,255),.46f), trim, Color.Lerp(hair,skin,.10f),
                 new Color32(111,116,116,255), Color.Lerp(primary,trim,.4f), Color.Lerp(skin,dark,.23f), white, trim
             };
-            var pixels = new Color32[Width * Height];
+            // This view aliases mip zero of the readable RGBA32 texture, including on substitutions.
+            var pixels = texture.GetPixelData<Color32>(0);
+            Color32 shirt = primary, sockStripe = Color.Lerp(primary, trim, .8f);
             for (int y = 0; y < Height; y++)
             for (int x = 0; x < Width; x++)
             {
-                Color32 pixel = primary;
+                Color32 pixel = shirt;
                 if (y < Height / 2)
                 {
                     int tile = x / 32 + y / 32 * 8;
                     pixel = tiles[tile];
                     int u = x % 32, v = y % 32;
                     if (tile == 3 && (v == 24 || v == 25 || v == 28))
-                        pixel = Color.Lerp(primary, trim, .8f);
+                        pixel = sockStripe;
                     if (tile == 1 || tile == 2 || tile == 3)
                     {
                         // A gentle two-tone knit repeats on the body, sleeves and socks.
@@ -135,7 +138,6 @@ namespace MiniFootball
             Color ink = primary.grayscale > .56f ? (Color)dark : white;
             DrawText(pixels, ShirtName(nameOnShirt), 114, 2, ink);
             DrawText(pixels, number.ToString(CultureInfo.InvariantCulture), 70, 5, ink);
-            texture.SetPixels32(pixels);
             texture.Apply(true, false);
         }
 
@@ -169,7 +171,7 @@ namespace MiniFootball
             {54,73,73,73,54},{6,73,73,41,30}
         };
 
-        static void DrawText(Color32[] pixels, string text, int bottom, int scale, Color32 ink)
+        static void DrawText(NativeArray<Color32> pixels, string text, int bottom, int scale, Color32 ink)
         {
             int left = (Width - (text.Length * 6 - 1) * scale) / 2;
             foreach (char ch in text)

@@ -36,11 +36,12 @@ namespace MiniFootball
             readonly List<Vector2> uv = new List<Vector2>();
             readonly List<int> indices = new List<int>();
 
-            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector2? paletteUV = null)
             {
                 int first = vertices.Count;
                 vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
-                uv.Add(Vector2.zero); uv.Add(Vector2.up); uv.Add(Vector2.one); uv.Add(Vector2.right);
+                uv.Add(paletteUV ?? Vector2.zero); uv.Add(paletteUV ?? Vector2.up);
+                uv.Add(paletteUV ?? Vector2.one); uv.Add(paletteUV ?? Vector2.right);
                 indices.Add(first); indices.Add(first + 1); indices.Add(first + 2);
                 indices.Add(first); indices.Add(first + 2); indices.Add(first + 3);
             }
@@ -61,7 +62,7 @@ namespace MiniFootball
                 Quad(b, f, g, c); Quad(e, a, d, h2);
             }
 
-            public void Tube(Vector3 start, Vector3 end, float radius, int sides)
+            public void Tube(Vector3 start, Vector3 end, float radius, int sides, Vector2? paletteUV = null)
             {
                 Vector3 axis = (end - start).normalized;
                 Vector3 right = Vector3.Cross(axis, Mathf.Abs(axis.y) < .85f ? Vector3.up : Vector3.forward).normalized * radius;
@@ -71,7 +72,7 @@ namespace MiniFootball
                     float a = 2 * Mathf.PI * i / sides, b = 2 * Mathf.PI * (i + 1) / sides;
                     Vector3 u = right * Mathf.Cos(a) + up * Mathf.Sin(a);
                     Vector3 v = right * Mathf.Cos(b) + up * Mathf.Sin(b);
-                    Quad(start + u, start + v, end + v, end + u);
+                    Quad(start + u, start + v, end + v, end + u, paletteUV);
                 }
             }
 
@@ -81,9 +82,9 @@ namespace MiniFootball
                 Quad(start - offset, end - offset, end + offset, start + offset);
             }
 
-            public void Bake(string name, Transform parent, Material material, bool shadows = true)
+            public MeshRenderer Bake(string name, Transform parent, Material material, bool shadows = true)
             {
-                if (vertices.Count == 0) return;
+                if (vertices.Count == 0) return null;
                 var mesh = new Mesh { name = name };
                 if (vertices.Count > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
                 mesh.SetVertices(vertices);
@@ -97,10 +98,11 @@ namespace MiniFootball
                 MeshRenderer renderer = obj.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = material;
                 if (!shadows) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return renderer;
             }
         }
 
-        public static GameObject Stadium(Paint paint)
+        public static GameObject Stadium(Paint paint, Material crowdMaterial)
         {
             Transform root = new GameObject("Riverside Stadium").transform;
             var turf = new Geometry();
@@ -115,7 +117,7 @@ namespace MiniFootball
             ground.Bake("Concourse", root, paint(new Color32(66, 78, 84, 255)), false);
             BuildMarkings(root, paint(White));
             BuildGoals(root, paint);
-            for (int end = 0; end < 4; end++) BuildStand(root, paint, end);
+            for (int end = 0; end < 4; end++) BuildStand(root, paint, crowdMaterial, end);
             BuildFloodlights(root, paint);
             BuildSupporterFlag(root, paint);
             var atmosphere = root.gameObject.AddComponent<VenueAtmosphere>();
@@ -274,7 +276,7 @@ namespace MiniFootball
             flags.Bake("Corner pennants", root, paint(new Color32(255, 164, 59, 255)), false);
         }
 
-        static void BuildStand(Transform root, Paint paint, int section)
+        static void BuildStand(Transform root, Paint paint, Material crowdMaterial, int section)
         {
             bool sideline = section < 2;
             int sign = section % 2 == 0 ? 1 : -1;
@@ -288,8 +290,8 @@ namespace MiniFootball
             var steel = new Geometry();
             var roof = new Geometry();
             var boards = new Geometry();
-            var crowd = new[] { new Geometry(), new Geometry(), new Geometry(), new Geometry() };
-            var heads = new Geometry();
+            var crowd = new Geometry();
+            var distantCrowd = new Geometry();
             var random = new System.Random(701 + section);
             Vector3 Point(float along, float up, float depth) => sideline
                 ? new Vector3(sign * (edge + depth), up, along) : new Vector3(along, up, sign * (edge + depth));
@@ -309,11 +311,20 @@ namespace MiniFootball
                     if (random.NextDouble() > .62) continue;
                     float height = .36f + .08f * (float)random.NextDouble();
                     float lean = .09f * ((float)random.NextDouble() - .5f);
-                    // Tapered jackets and faceted heads give the terraces variation at broadcast distance.
-                    Geometry jacket = crowd[random.Next(crowd.Length)];
-                    jacket.Tube(Point(a, y + .20f, d), Point(a + lean, y + height + .17f, d - .045f), .148f, 5);
-                    heads.Tube(Point(a + lean, y + height + .15f, d - .045f),
-                        Point(a + lean, y + height + .35f, d - .064f), .098f, 6);
+                    // Each fan uses two texels of the shared palette, across both mesh tiers.
+                    Vector2 jacketUV = new Vector2((random.Next(4) + .5f) / 8f, .5f);
+                    Vector2 faceUV = new Vector2((4.5f + (row + column * 3 + section) % 4) / 8f, .5f);
+                    Vector3 waist = Point(a, y + .20f, d);
+                    Vector3 neck = Point(a + lean, y + height + .17f, d - .045f);
+                    Vector3 crown = Point(a + lean, y + height + .35f, d - .064f);
+                    crowd.Tube(waist, neck, .148f, 5, jacketUV);
+                    crowd.Tube(neck - Vector3.up * .02f, crown, .098f, 6, faceUV);
+
+                    Vector3 across = sideline ? Vector3.forward * -sign : Vector3.right * sign;
+                    distantCrowd.Quad(waist - across * .125f, neck - across * .148f,
+                        neck + across * .148f, waist + across * .125f, jacketUV);
+                    distantCrowd.Quad(neck - across * .096f, crown - across * .085f,
+                        crown + across * .085f, neck + across * .096f, faceUV);
                 }
             }
 
@@ -340,11 +351,14 @@ namespace MiniFootball
             boards.Bake(sectionName + " barrier", root, paint(new Color32(29, 55, 70, 255)));
             roof.Bake(sectionName + " canopy", root, paint(new Color32(218, 225, 222, 255)));
             steel.Bake(sectionName + " trusses", root, paint(new Color32(87, 105, 111, 255)));
-            Color32[] coats = { new Color32(67, 90, 104, 255), new Color32(154, 87, 78, 255),
-                new Color32(178, 186, 170, 255), new Color32(78, 115, 135, 255) };
-            for (int i = 0; i < crowd.Length; i++)
-                crowd[i].Bake(sectionName + " crowd " + i, root, paint(coats[i]), false);
-            heads.Bake(sectionName + " crowd faces", root, paint(new Color32(169, 131, 103, 255)), false);
+            Transform stand = new GameObject(sectionName + " supporters").transform;
+            stand.SetParent(root, false);
+            MeshRenderer detailed = crowd.Bake(sectionName + " crowd", stand, crowdMaterial, false);
+            MeshRenderer distant = distantCrowd.Bake(sectionName + " distant crowd", stand, crowdMaterial, false);
+            var lod = stand.gameObject.AddComponent<LODGroup>();
+            lod.SetLODs(new[] { new LOD(.043f, new Renderer[] { detailed }), new LOD(0, new Renderer[] { distant }) });
+            lod.localReferencePoint = Point(0, 2f, 2.2f);
+            lod.size = 1.25f;
         }
 
         public static GameObject Ball(Paint paint)

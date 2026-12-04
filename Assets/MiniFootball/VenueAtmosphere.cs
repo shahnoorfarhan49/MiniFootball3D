@@ -71,13 +71,13 @@ namespace MiniFootball
 
         void LateUpdate()
         {
-            if (rippling)
+            if (rippling && Time.deltaTime > 0)
             {
                 netTime += Time.deltaTime;
                 float lift = .7f * Mathf.Exp(-4.3f * netTime) * Mathf.Sin(19 * netTime);
                 if (netTime >= 1.2f) { lift = 0; rippling = false; }
                 for (int i = 0; i < rest.Length; i++) displaced[i].z = rest[i].z + flex[i] * lift;
-                net.vertices = displaced;
+                net.SetVertices(displaced, 0, displaced.Length, MeshUpdateFlags.DontRecalculateBounds);
             }
 
             if (!Standard || !FlagMaterial) return;

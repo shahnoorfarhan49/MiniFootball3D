@@ -57,6 +57,26 @@ namespace MiniFootball.Editor
             stadium.GetComponent<BoxCollider>().sharedMaterial = ContactMaterial(root, "Grass contact", .38f, .32f);
         }
 
+        public static Material CrowdPalette(string root)
+        {
+            var palette = new Color32[] {
+                new Color32(67, 90, 104, 255), new Color32(154, 87, 78, 255),
+                new Color32(178, 186, 170, 255), new Color32(78, 115, 135, 255),
+                new Color32(221, 179, 145, 255), new Color32(189, 145, 110, 255),
+                new Color32(152, 107, 78, 255), new Color32(104, 72, 54, 255)
+            };
+            var material = TexturedMaterial(root, "Supporter palette", palette.Length, 1, palette, .18f);
+            var texture = material.GetTexture("_BaseMap") as Texture2D;
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.anisoLevel = 0;
+            // Distant supporters are seat-facing silhouettes, also visible from behind each terrace.
+            material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            EditorUtility.SetDirty(texture);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
         public static void PrepareBall(GameObject ball, string root)
         {
             const int w = 256, h = 128;

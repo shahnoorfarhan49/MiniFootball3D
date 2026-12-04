@@ -67,7 +67,7 @@ namespace MiniFootball.Editor
                 GameObject ballObject = FootballArt.Ball(Paint);
                 StadiumAssets.PrepareBall(ballObject, Root);
                 GameObject ballPrefab = SavePrefab(ballObject, "Ball");
-                GameObject stadium = FootballArt.Stadium(Paint);
+                GameObject stadium = FootballArt.Stadium(Paint, StadiumAssets.CrowdPalette(Root));
                 StadiumAssets.Prepare(stadium, Root);
                 GameObject stadiumPrefab = SavePrefab(stadium, "Stadium");
                 PrefabUtility.InstantiatePrefab(stadiumPrefab, building);
@@ -172,6 +172,20 @@ namespace MiniFootball.Editor
             var geometry = stadium.GetComponentsInChildren<MeshFilter>(true);
             if (geometry.Length == 0 || geometry.Any(filter => !filter.sharedMesh || !EditorUtility.IsPersistent(filter.sharedMesh)))
                 throw new InvalidOperationException("One or more stadium meshes did not survive prefab serialization.");
+            var stands = stadium.GetComponentsInChildren<LODGroup>(true);
+            if (stands.Length != 4)
+                throw new InvalidOperationException("Rebuild the stadium to generate both crowd meshes for each stand.");
+            foreach (LODGroup stand in stands)
+            {
+                var levels = stand.GetLODs();
+                if (levels.Length != 2 || levels.Any(level => level.renderers.Length != 1 || !level.renderers[0]))
+                    throw new InvalidOperationException("Invalid crowd mesh tiers on " + stand.name);
+                var near = levels[0].renderers[0];
+                var far = levels[1].renderers[0];
+                if (!near.sharedMaterial || !near.sharedMaterial.GetTexture("_BaseMap") || near.sharedMaterial != far.sharedMaterial
+                    || near.GetComponent<MeshFilter>().sharedMesh.vertexCount <= far.GetComponent<MeshFilter>().sharedMesh.vertexCount)
+                    throw new InvalidOperationException("Invalid crowd palette or mesh detail on " + stand.name);
+            }
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(GameScenePath) == null)
                 throw new InvalidOperationException("Generate the MiniFootball scene before validating it.");
 
