@@ -14,7 +14,7 @@ namespace MiniFootball
         public GameObject CharacterPrefab, BallPrefab;
         public Material HighlightMaterial;
 
-        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics }
+        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport }
         enum HubTab { Standings, Fixtures, Squad, Statistics, CareerDesk }
 
         static readonly Color Background = new Color32(12, 26, 31, 255);
@@ -109,6 +109,7 @@ namespace MiniFootball
         void LateUpdate()
         {
             if (page == ScreenPage.Match) match.UpdateCamera();
+            CaptureFrame();
         }
 
         void SetBackdrop()
@@ -193,6 +194,7 @@ namespace MiniFootball
             }
             feedback = "";
             competition = kind;
+            frameHistory.Reset();
             match = new Match(data, fixture, CharacterPrefab, BallPrefab, MatchCamera, HighlightMaterial, controlledClub);
             Time.timeScale = 1;
             page = ScreenPage.Match;
@@ -337,6 +339,7 @@ namespace MiniFootball
                     case ScreenPage.Match: MatchHud(); break;
                     case ScreenPage.Pause: PausePanel(); break;
                     case ScreenPage.Result: ResultsPanel(); break;
+                    case ScreenPage.FrameReport: FrameReportPanel(); break;
                     case ScreenPage.Champion: Champion(); break;
                 }
             }

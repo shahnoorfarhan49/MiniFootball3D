@@ -160,6 +160,7 @@ namespace MiniFootball
             if (nextVolume != volume) MatchPresentation.AudioVolume = nextVolume * .1f;
             int replay = ChoiceRow(503, "Goal replays", ReplayLabels, MatchPresentation.Replays ? 1 : 0);
             if ((replay == 1) != MatchPresentation.Replays) MatchPresentation.Replays = replay == 1;
+            if (Button(R(443, 625, 385, 49), "Laptop · Low / 720p / 30 FPS")) MatchPresentation.ApplyLaptopPreset();
             if (Button(R(903, 625, 262, 49), settingsReturn == ScreenPage.Pause ? "Back to pause menu" : "Main menu", true)) page = settingsReturn;
         }
 
@@ -296,6 +297,7 @@ namespace MiniFootball
             {
                 if (Button(R(74,628,269,54),"Resume",true)) { SetPause(false); return; }
                 if (Button(R(357,628,240,54),"Match settings")) { OpenSettings(); return; }
+                if (Button(R(611,628,331,54),"Frame timing")) { OpenFrameReport(); return; }
                 if (Button(R(958,628,247,54),"Leave match")) confirmExit = true;
             }
         }
@@ -310,16 +312,17 @@ namespace MiniFootball
             Label(R(558,162,164,74),ResultLine,heading,Text,TextAnchor.MiddleCenter);
             Label(R(738,174,291,50),MatchTeam(1));
             MatchComparison(285,245,710);
+            if (Button(R(285,595,310,50),"Frame timing")) { OpenFrameReport(); return; }
             if (savedResult)
             {
                 if (competition == Competition.Cup && match.UserScore == match.OpponentScore)
                     Label(R(270,540,740,36),"Drawn tie · cup replay required",normal,Alert,TextAnchor.MiddleCenter);
-                if (Button(R(478,595,325,50),competition == Competition.Exhibition ? "Finish friendly" : "Return to club",true)) EndMatchView();
+                if (Button(R(685,595,310,50),competition == Competition.Exhibition ? "Finish friendly" : "Return to club",true)) EndMatchView();
             }
             else
             {
                 Feedback(315,544,670);
-                if (Button(R(478,595,325,50),"Retry save",true)) CommitResult();
+                if (Button(R(685,595,310,50),"Retry save",true)) CommitResult();
             }
         }
     }

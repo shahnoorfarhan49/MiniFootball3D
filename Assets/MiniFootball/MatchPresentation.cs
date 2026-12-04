@@ -33,6 +33,19 @@ namespace MiniFootball
             }
         }
 
+        public static void ApplyLaptopPreset()
+        {
+            preset = 0;
+            frameRate = 30;
+            resolution = 2;
+            PlayerPrefs.SetInt(Key + "Preset", preset);
+            PlayerPrefs.SetInt(Key + "Fps", frameRate);
+            PlayerPrefs.SetInt(Key + "Resolution", resolution);
+            PlayerPrefs.Save();
+            Apply();
+            ApplyResolution();
+        }
+
         static void ApplyResolution()
         {
 #if UNITY_STANDALONE && !UNITY_EDITOR
