@@ -200,6 +200,7 @@ namespace MiniFootball.Editor
             Animator animator = footballer.GetComponentInChildren<Animator>(true);
             if (!animator || !animator.avatar || !animator.avatar.isValid || !animator.avatar.isHuman || !animator.runtimeAnimatorController)
                 throw new InvalidOperationException("The generated footballer needs a valid humanoid avatar and controller.");
+            FootballAnimatorBuilder.ValidateFootwork(animator);
             var clips = animator.runtimeAnimatorController.animationClips;
             foreach (FootballAction action in Enum.GetValues(typeof(FootballAction)))
             {

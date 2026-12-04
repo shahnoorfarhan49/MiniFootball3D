@@ -363,7 +363,7 @@ namespace MiniFootball
             a.Actor.position = PitchClamp(before + a.Velocity * dt);
             a.Velocity = (a.Position - before) / dt;
             float angularSpeed = Vector3.SignedAngle(oldFacing, a.Actor.forward, Vector3.up) / dt;
-            a.Motion.SetLocomotion(a.Velocity.magnitude, angularSpeed, a == carrier && phase == Phase.Live);
+            a.Motion.SetLocomotion(a.Velocity, angularSpeed, a == carrier && phase == Phase.Live, trackBall);
         }
 
         static Vector3 PitchClamp(Vector3 position)

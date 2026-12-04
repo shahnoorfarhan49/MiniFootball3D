@@ -45,6 +45,9 @@ namespace MiniFootball.Editor
             controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
             controller.AddParameter("Carry", AnimatorControllerParameterType.Float);
             controller.AddParameter("Turn", AnimatorControllerParameterType.Float);
+            controller.AddParameter("KeeperSet", AnimatorControllerParameterType.Float);
+            controller.AddParameter("StepAcross", AnimatorControllerParameterType.Float);
+            controller.AddParameter("StepForward", AnimatorControllerParameterType.Float);
             controller.AddParameter(new AnimatorControllerParameter { name = "Tempo", type = AnimatorControllerParameterType.Float, defaultFloat = 1 });
             controller.AddLayer("Base Layer");
             AnimatorControllerLayer[] layers = controller.layers;
@@ -73,7 +76,18 @@ namespace MiniFootball.Editor
             }
 
             AnimatorState locomotion = graph.AddState("Locomotion", new Vector3(220, 30));
-            locomotion.motion = carry;
+            BlendTree keeper = NewTree(controller, "Goalkeeper footwork", "StepAcross");
+            keeper.blendType = BlendTreeType.SimpleDirectional2D;
+            keeper.blendParameterY = "StepForward";
+            keeper.AddChild(KeeperClip(directory, bodyOrigin, bodyRotation, "KeeperSet", 0, 0), Vector2.zero);
+            keeper.AddChild(KeeperClip(directory, bodyOrigin, bodyRotation, "ShuffleLeft", -1, 0), Vector2.left);
+            keeper.AddChild(KeeperClip(directory, bodyOrigin, bodyRotation, "ShuffleRight", 1, 0), Vector2.right);
+            keeper.AddChild(KeeperClip(directory, bodyOrigin, bodyRotation, "KeeperAdvance", 0, 1), Vector2.up);
+            keeper.AddChild(KeeperClip(directory, bodyOrigin, bodyRotation, "KeeperRetreat", 0, -1), Vector2.down);
+            BlendTree movement = NewTree(controller, "Defending the goal", "KeeperSet");
+            movement.AddChild(carry, 0);
+            movement.AddChild(keeper, 1);
+            locomotion.motion = movement;
             locomotion.speedParameter = "Tempo";
             locomotion.speedParameterActive = true;
             graph.defaultState = locomotion;
@@ -94,6 +108,36 @@ namespace MiniFootball.Editor
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             if (character.GetComponent<FootballMotion>() == null) character.AddComponent<FootballMotion>();
             EditorUtility.SetDirty(controller);
+        }
+
+        internal static void ValidateFootwork(Animator animator)
+        {
+            var controller = animator.runtimeAnimatorController as AnimatorController;
+            if (controller == null || controller.layers.Length == 0 || !controller.layers[0].iKPass)
+                throw new InvalidOperationException("Rebuild the generated controller to enable foot IK.");
+            var parameters = controller.parameters;
+            foreach (string axis in new[] { "KeeperSet", "StepAcross", "StepForward" })
+                if (!Array.Exists(parameters, entry => entry.name == axis && entry.type == AnimatorControllerParameterType.Float))
+                    throw new InvalidOperationException("Rebuild the goalkeeper blend tree. Missing axis " + axis + ".");
+
+            var clips = controller.animationClips;
+            var gaits = new List<string> { "Ready", "PivotLeft", "PivotRight", "KeeperSet", "ShuffleLeft",
+                "ShuffleRight", "KeeperAdvance", "KeeperRetreat" };
+            foreach (string gait in Gaits)
+            {
+                gaits.Add(gait);
+                gaits.Add("Dribble" + gait);
+            }
+            foreach (string gait in gaits)
+            {
+                AnimationClip clip = Array.Find(clips, entry => entry && (entry.name == gait || entry.name == "Humanoid" + gait));
+                if (!clip || !AnimationUtility.GetAnimationClipSettings(clip).loopTime)
+                    throw new InvalidOperationException("Missing generated looping footwork for " + gait + ".");
+                var curves = AnimationUtility.GetCurveBindings(clip);
+                foreach (string knee in new[] { "Left Lower Leg Stretch", "Right Lower Leg Stretch" })
+                    if (!Array.Exists(curves, binding => binding.type == typeof(Animator) && binding.propertyName == knee))
+                        throw new InvalidOperationException("Missing " + knee + " curve in " + gait + ".");
+            }
         }
 
         static BlendTree NewTree(AnimatorController controller, string label, string parameter)
@@ -160,16 +204,16 @@ namespace MiniFootball.Editor
                     pose.Torso(.055f + .018f * Mathf.Sin(cycle), turning * .12f, turning * .22f + .014f * Mathf.Sin(cycle));
                     if (turning != 0)
                     {
-                        float step = Mathf.Cos(cycle);
-                        pose.Leg("Left", .1f + step * .12f, .76f - Mathf.Max(0, step) * .37f, -.02f, .08f + turning * step * .09f);
-                        pose.Leg("Right", .1f - step * .12f, .76f - Mathf.Max(0, -step) * .37f, -.02f, .08f - turning * step * .09f);
+                        PivotStep(pose, "Left", phase, -turning);
+                        PivotStep(pose, "Right", Mathf.Repeat(phase + .5f, 1), turning);
                     }
                 }
                 else
                 {
                     float intensity = gait / 3f;
-                    Stride(pose, "Left", phase, intensity, carrying);
-                    Stride(pose, "Right", Mathf.Repeat(phase + .5f, 1), intensity, carrying);
+                    float stance = MotionTiming.StanceEnd(Speeds[gait]);
+                    Stride(pose, "Left", phase, stance, intensity, carrying);
+                    Stride(pose, "Right", Mathf.Repeat(phase + .5f, 1), stance, intensity, carrying);
                     pose.Torso(.06f + intensity * .15f + (carrying ? .04f : 0), .055f * Mathf.Sin(cycle),
                         (.10f + intensity * .08f) * Mathf.Cos(cycle), carrying ? -.08f : 0);
                 }
@@ -181,19 +225,63 @@ namespace MiniFootball.Editor
             return SaveClip(directory, name, curves, true);
         }
 
-        static void Stride(Pose pose, string side, float phase, float intensity, bool carrying)
+        static void PivotStep(Pose pose, string side, float phase, int outward)
         {
-            float angle = phase * Mathf.PI * 2;
-            float reach = Mathf.Cos(angle);
-            float swing = Mathf.Clamp01(-Mathf.Sin(angle));
-            float loading = Mathf.Max(0, Mathf.Sin(angle * 2)) * (phase < .25f ? 1 : 0);
+            // Keep the knee loaded through the same support phase that the IK pass anchors.
+            float stance = MotionTiming.StanceEnd(0);
+            float swing = Mathf.InverseLerp(stance, 1, phase);
+            float lift = Mathf.Sin(Mathf.PI * swing);
+            float sweep = Mathf.Cos(phase * 2 * Mathf.PI);
+            pose.Leg(side, .10f + sweep * .12f, .76f - lift * .37f, -.02f,
+                .08f + outward * sweep * .09f);
+        }
+
+        static void Stride(Pose pose, string side, float phase, float stanceEnd, float intensity, bool carrying)
+        {
+            bool planted = phase < stanceEnd;
+            float part = planted ? phase / stanceEnd : (phase - stanceEnd) / (1 - stanceEnd);
+            // At speed the boot rolls off sooner, leaving more of the gait cycle for recovery.
+            float reach = (planted ? 1 : -1) * Mathf.Cos(part * Mathf.PI);
+            float swing = planted ? 0 : Mathf.Sin(Mathf.PI * Mathf.Pow(part, .8f));
+            float loading = planted ? Mathf.Sin(Mathf.PI * Mathf.Clamp01(part / .62f)) : 0;
             float amplitude = Mathf.Lerp(.29f, .63f, intensity) * (carrying ? .81f : 1);
-            float touch = carrying && side == "Right" ? .09f * Mathf.Pow(Mathf.Max(0, reach), 4) : 0;
+            float touch = carrying ? .075f * Mathf.Pow(Mathf.Max(0, reach), 4) : 0;
             pose.Leg(side, .11f + reach * amplitude + touch,
                 .87f - swing * (.57f + .62f * intensity) - loading * .18f,
-                .13f * reach - .12f * Mathf.Sin(angle), carrying ? .06f : .025f);
+                .14f * reach - swing * .12f - touch, carrying ? .06f : .025f);
             pose.Arm(side, -.78f + intensity * .08f, .06f - reach * (.18f + .37f * intensity),
                 .64f - intensity * .67f + reach * .11f, -.09f * intensity);
+        }
+
+        static AnimationClip KeeperClip(string directory, Vector3 origin, Quaternion rotation, string name, int lateral, int forward)
+        {
+            bool moving = lateral != 0 || forward != 0;
+            float period = moving ? .66f : 1.55f;
+            var curves = new Dictionary<string, AnimationCurve>();
+            for (int frame = 0; frame <= 20; frame++)
+            {
+                float phase = frame / 20f;
+                float angle = phase * Mathf.PI * 2;
+                float sway = Mathf.Cos(angle);
+                var pose = Ready();
+                pose.Torso(.14f, lateral * .06f, .035f * sway, -.055f);
+                pose.Arm("Left", -.45f, .28f - .035f * sway, .05f);
+                pose.Arm("Right", -.45f, .28f + .035f * sway, .05f);
+                for (int leg = 0; leg < 2; leg++)
+                {
+                    bool left = leg == 0;
+                    float step = Mathf.Repeat(phase + (left ? 0 : .5f), 1);
+                    float lift = moving && step > .5f ? Mathf.Sin((step - .5f) * 2 * Mathf.PI) : 0;
+                    float reach = left ? sway : -sway;
+                    float spread = .19f + lateral * (left ? -1 : 1) * reach * .17f;
+                    pose.Leg(left ? "Left" : "Right", .21f + forward * reach * .28f,
+                        .53f - lift * .34f, -.09f + lift * .13f, spread);
+                }
+                float height = -.04f + (moving ? .017f * Mathf.Sin(angle) * Mathf.Sin(angle) : .004f * sway);
+                AddBodySample(curves, origin + Vector3.up * height, rotation, phase * period);
+                AddSample(curves, pose, phase * period);
+            }
+            return SaveClip(directory, name, curves, true);
         }
 
         static AnimationClip ActionClip(string directory, Vector3 origin, Quaternion rotation, FootballAction action)
