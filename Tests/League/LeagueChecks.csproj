@@ -11,6 +11,7 @@
     <Compile Include="../../Assets/MiniFootball/MatchRules.cs" Link="MatchRules.cs" />
     <Compile Include="../../Assets/MiniFootball/League.cs" Link="League.cs" />
     <Compile Include="../../Assets/MiniFootball/Career.cs" Link="Career.cs" />
+    <Compile Include="../../Assets/MiniFootball/BallControl.cs" Link="BallControl.cs" />
     <Compile Include="../../Assets/MiniFootball/BallDelivery.cs" Link="BallDelivery.cs" />
     <Compile Include="../../Assets/MiniFootball/FrameHistory.cs" Link="FrameHistory.cs" />
     <Compile Include="../../Assets/MiniFootball/MatchNumbers.cs" Link="MatchNumbers.cs" />

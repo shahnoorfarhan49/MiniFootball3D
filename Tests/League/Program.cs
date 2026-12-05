@@ -89,6 +89,7 @@ Console.WriteLine("Tactics checks passed for attacking shape, pressing, pass sel
 
 DisciplineChecks.Run();
 DeliveryChecks.Run();
+ControlChecks.Run();
 CareerChecks.Run();
 FrameChecks.Run();
 

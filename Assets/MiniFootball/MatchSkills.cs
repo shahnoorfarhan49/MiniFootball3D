@@ -13,27 +13,58 @@ namespace MiniFootball
             Mathf.InverseLerp(-FootballArt.HalfWidth, FootballArt.HalfWidth, world.x),
             Mathf.InverseLerp(-FootballArt.HalfLength, FootballArt.HalfLength, world.z));
 
-        void PreparePass(Athlete a, Athlete recipient, PassType passType)
+        Vector3 PassLead(Athlete receiver, Athlete passer, PassType type)
         {
-            if (!CanPlay(a)) return;
-            Vector3 aim = a.Team == 0 && a.Slot == selected ? aimInput : Vector3.zero;
-            Athlete target = recipient ?? BestPass(a, aim);
-            if (target == null || target == a) return;
-
-            bool throwing = phase == Phase.Restart && restartKind == RestartKind.ThrowIn;
-            float distance = Vector3.Distance(target.Position, a.Position);
-            Vector3 lead = target.Position + target.Velocity * Mathf.Clamp(distance / 18, .12f, .85f);
-            if (passType == PassType.Through && !throwing)
+            float distance = Vector3.Distance(receiver.Position, passer.Position);
+            Vector3 lead = receiver.Position + receiver.Velocity * Mathf.Clamp(distance / 18, .12f, .85f);
+            if (type == PassType.Through)
             {
-                Vector3 run = Flat(target.Velocity);
-                if (run.sqrMagnitude < 2) run = Vector3.forward * Sign(a);
+                Vector3 run = Flat(receiver.Velocity);
+                if (run.sqrMagnitude < 2) run = Vector3.forward * Sign(passer);
                 lead += run.normalized * Mathf.Clamp(distance * .28f, 1.8f, 5.4f);
             }
             lead.x = Mathf.Clamp(lead.x, -FootballArt.HalfWidth + .4f, FootballArt.HalfWidth - .4f);
             lead.z = Mathf.Clamp(lead.z, -FootballArt.HalfLength + .45f, FootballArt.HalfLength - .45f);
-            Vector3 direction = Flat(lead - ball.position);
-            var delivery = BallDelivery.Pass(passType, direction.magnitude, a.Record.Passing / 100f, Physics.gravity.y);
-            float error = (100 - a.Record.Passing) * .03f;
+            return Flat(lead - ball.position);
+        }
+
+        Athlete DirectionalReceiver(Athlete passer, Vector3 aim, PassType type, float assistance)
+        {
+            float best = float.PositiveInfinity;
+            Athlete target = null;
+            foreach (Athlete mate in teams[passer.Team])
+            {
+                if (mate == passer || mate.SentOff) continue;
+                Vector3 offset = PassLead(mate, passer, type);
+                float cost = BallControl.ReceiverCost(PlanarPoint(aim), PlanarPoint(offset), assistance);
+                if (cost >= best) continue;
+                best = cost;
+                target = mate;
+            }
+            return target;
+        }
+
+        void PreparePass(Athlete a, Athlete recipient, PassType passType)
+        {
+            if (!CanPlay(a)) return;
+            bool user = a.Team == 0 && a.Slot == selected && recipient == null;
+            bool throwing = phase == Phase.Restart && restartKind == RestartKind.ThrowIn;
+            PassType leadType = throwing ? PassType.Ground : passType;
+            float assistance = user ? FootballControls.PassingAssistance : 1;
+            Vector3 aim = user ? aimInput : Vector3.zero;
+            if (aim.sqrMagnitude < .003f) aim = assistance == 0 ? a.Actor.forward : Vector3.zero;
+            Athlete target = recipient ?? (aim == Vector3.zero
+                ? BestPass(a, aim) : DirectionalReceiver(a, aim, leadType, assistance));
+            if (target == a || target != null && target.SentOff) target = null;
+
+            Vector3 offset = target == null ? Vector3.zero : PassLead(target, a, leadType);
+            if (target == null && aim == Vector3.zero) aim = a.Actor.forward;
+            var heading = BallControl.PassDirection(PlanarPoint(aim), PlanarPoint(offset), assistance);
+            Vector3 direction = new Vector3(heading.X, 0, heading.Y);
+            float distance = target != null ? offset.magnitude :
+                passType == PassType.Ground ? 7.5f : passType == PassType.Through ? 12f : 15f;
+            var delivery = BallDelivery.Pass(passType, distance, a.Record.Passing / 100f, Physics.gravity.y);
+            float error = (100 - a.Record.Passing) * .03f * assistance;
             direction = Quaternion.AngleAxis(Random.Range(-error, error), Vector3.up) * direction;
             FootballAction action = throwing ? FootballAction.ThrowIn :
                 passType == PassType.Loft ? FootballAction.Loft : FootballAction.Pass;
