@@ -13,7 +13,7 @@ namespace MiniFootball
         public GameObject CharacterPrefab, BallPrefab;
         public Material HighlightMaterial;
 
-        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport, Controls }
+        enum ScreenPage { Main, Arena, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport, Controls }
         enum HubTab { Standings, Fixtures, Squad, Statistics, CareerDesk }
 
         static readonly Color Background = new Color32(12, 26, 31, 255);
@@ -47,6 +47,7 @@ namespace MiniFootball
         string clubInput = "", feedback = "";
         int primary = 7, trim = 0, badge, selectedSlot = -1, fixtureRound, statsClub = League.UserClub;
         bool fictional, confirmReset, confirmExit, savedResult;
+        bool ignoreFocusReturnInput;
         readonly List<int> selection = new List<int>();
         int[] lineup = Array.Empty<int>();
         GUIStyle normal, small, title, heading, button, field;
@@ -71,8 +72,18 @@ namespace MiniFootball
 
         void Update()
         {
+            if (!Application.isFocused) return;
+            // The Input System synchronizes device state on focus return. Consume that frame
+            // so a key used in another window cannot start a strike or confirm a binding.
+            if (ignoreFocusReturnInput)
+            {
+                ignoreFocusReturnInput = false;
+                return;
+            }
             if (page == ScreenPage.Controls) { UpdateControls(); return; }
             bool back = FootballControls.Pressed(FootballButton.Pause);
+            if (page == ScreenPage.FrameReport && back) { page = reportReturn; return; }
+            if (page == ScreenPage.Arena && back) { page = ScreenPage.Main; return; }
             if (page == ScreenPage.Teams && back) { page = teamReturn; return; }
             if (page == ScreenPage.Tactics && back) { page = tacticsReturn; return; }
             if (page == ScreenPage.Settings && back)
@@ -91,6 +102,11 @@ namespace MiniFootball
                 return;
             }
             if (page != ScreenPage.Match) return;
+            if (match.IsPractice)
+            {
+                if (FootballControls.Pressed(FootballButton.Retry)) { match.RetryPractice(); return; }
+                if (match.PracticeComplete) return;
+            }
             if (match.Finished)
             {
                 Time.timeScale = 0;
@@ -320,6 +336,9 @@ namespace MiniFootball
 
         void OnGUI()
         {
+            // Live overlays only draw. The drill result card also accepts button clicks.
+            if (page == ScreenPage.Match && !(match.IsPractice && match.PracticeComplete) &&
+                Event.current.type != EventType.Repaint) return;
             if (normal == null) InitStyles();
             float scale = Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
             bool overlay = page == ScreenPage.Match || page == ScreenPage.Pause || page == ScreenPage.Result;
@@ -338,8 +357,9 @@ namespace MiniFootball
                     case ScreenPage.Settings: SettingsPanel(); break;
                     case ScreenPage.Create: CreateClub(); break;
                     case ScreenPage.Hub: Hub(); break;
-                    case ScreenPage.Match: MatchHud(); break;
-                    case ScreenPage.Pause: PausePanel(); break;
+                    case ScreenPage.Arena: ArenaMenu(); break;
+                    case ScreenPage.Match: if (match.IsPractice) PracticeHud(); else MatchHud(); break;
+                    case ScreenPage.Pause: if (match.IsPractice) PracticePause(); else PausePanel(); break;
                     case ScreenPage.Result: ResultsPanel(); break;
                     case ScreenPage.FrameReport: FrameReportPanel(); break;
                     case ScreenPage.Champion: Champion(); break;
@@ -378,7 +398,8 @@ namespace MiniFootball
             }
             if (Button(R(60, 396, 445, 52), "Friendly match")) { OpenTeams(); return; }
             if (Button(R(60, 461, 445, 52), "Match settings")) { OpenSettings(); return; }
-            if (season != null && Button(R(60, 542, 445, 44), "New season")) confirmReset = true;
+            if (Button(R(60, 526, 445, 52), "Practice arena")) { feedback = ""; page = ScreenPage.Arena; return; }
+            if (season != null && Button(R(60, 602, 445, 44), "New season")) confirmReset = true;
         }
 
         void OpenSettings()

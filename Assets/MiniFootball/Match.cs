@@ -29,7 +29,21 @@ namespace MiniFootball
         public bool SubUsed { get; private set; }
         public bool AiSubUsed { get; private set; }
         public int StarterId(int slot) => teams[0][slot].Id;
-        public string Clock => TimeSpan.FromSeconds(Mathf.CeilToInt(Seconds)).ToString(@"m\:ss");
+        int displayedSecond = -1;
+        string clockText;
+        public string Clock
+        {
+            get
+            {
+                int second = Mathf.CeilToInt(Seconds);
+                if (second != displayedSecond)
+                {
+                    displayedSecond = second;
+                    clockText = TimeSpan.FromSeconds(second).ToString(@"m\:ss");
+                }
+                return clockText;
+            }
+        }
 
         sealed class Athlete
         {
@@ -241,7 +255,7 @@ namespace MiniFootball
             sprintInput = FootballControls.Held(FootballButton.Sprint);
             if (Finished || phase == Phase.Celebration) return;
             if (phase == Phase.Restart && (!restartReady || taker.Team != 0 || taker.AwaitContact)) return;
-            if (FootballControls.Pressed(FootballButton.Switch) && phase == Phase.Live)
+            if (!IsPractice && FootballControls.Pressed(FootballButton.Switch) && phase == Phase.Live)
             {
                 Athlete next = Nearest(0, Flat(ball.position) + Flat(ball.linearVelocity) * .16f, true, selected);
                 selected = next.Slot;
@@ -285,7 +299,7 @@ namespace MiniFootball
 
         public void Tick(float dt)
         {
-            if (Finished) return;
+            if (Finished || (IsPractice && StepPractice(dt))) return;
             if (IntroActive)
             {
                 openingTime = Mathf.Min(openingTime + dt, OpeningDuration);
@@ -310,10 +324,10 @@ namespace MiniFootball
 
             if (phase == Phase.Restart) { TickRestart(dt); return; }
             UpdateBallFlight(dt);
-            broadcast.Record(dt);
+            if (!IsPractice) broadcast.Record(dt);
             DeflectFastBall();
             if (phase != Phase.Live || ProcessBoundary()) return;
-            Seconds = Mathf.Max(0, Seconds - dt);
+            if (!IsPractice) Seconds = Mathf.Max(0, Seconds - dt);
             if (Finished) return;
             if (aiReserve >= 0 && Seconds < 75 && !AiSubUsed)
             {
@@ -330,6 +344,7 @@ namespace MiniFootball
                 if (a.SentOff) continue;
                 if (a.Team == 0 && a.Slot == selected)
                     Move(a, aimInput, sprintInput, dt);
+                else if (IsPractice && a.Team == 0) MovePracticePartner(a, dt);
                 else MoveAi(a, dt);
             }
             SeparatePlayers();
@@ -572,7 +587,7 @@ namespace MiniFootball
                 assistId = a.Id;
                 assistTeam = a.Team;
                 Numbers.Pass(a.Team, a.Id);
-                if (a.Team == 0 && selected == a.Slot)
+                if (!IsPractice && a.Team == 0 && selected == a.Slot)
                 {
                     if (a.PassTarget != null && !a.PassTarget.SentOff)
                     {
@@ -587,6 +602,7 @@ namespace MiniFootball
                 if (assistId == a.Id || assistTeam != a.Team) assistId = -1;
                 if (!(restart && restartKind == RestartKind.GoalKick)) Numbers.Shot(a.Team);
             }
+            RecordPracticeRelease(a);
             MatchAudio.Kick();
             ball.linearVelocity = a.ActionDirection * a.KickPower + Vector3.up * a.KickLift;
             ball.angularVelocity = Vector3.Cross(Vector3.up, a.ActionDirection) * Mathf.Min(45f, a.KickPower / BallRadius) + Vector3.up * a.SideSpin;
@@ -746,6 +762,7 @@ namespace MiniFootball
                 HalfWidth, HalfLength, GoalHalf - .07f, GoalHeight - .07f, BallRadius, lastTeam, out BoundaryDecision result))
                 return false;
 
+            if (IsPractice) { PracticeBoundary(result); return true; }
             if (result.Kind == RestartKind.Goal)
             {
                 int scoringTeam = result.Team;

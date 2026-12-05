@@ -92,5 +92,6 @@ DeliveryChecks.Run();
 ControlChecks.Run();
 CareerChecks.Run();
 FrameChecks.Run();
+PracticeChecks.Run();
 
 if (args.Contains("--profile")) TacticsChecks.Profile();

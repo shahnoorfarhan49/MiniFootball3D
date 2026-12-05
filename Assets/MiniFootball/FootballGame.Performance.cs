@@ -17,7 +17,7 @@ namespace MiniFootball
 
         void CaptureFrame()
         {
-            if (page != ScreenPage.Match || !Application.isFocused)
+            if (page != ScreenPage.Match || !Application.isFocused || (match.IsPractice && match.PracticeComplete))
             {
                 frameHistory.Suspend();
                 return;
@@ -38,7 +38,10 @@ namespace MiniFootball
 
         void OnApplicationFocus(bool focused)
         {
-            if (!focused) frameHistory.Suspend();
+            if (focused) return;
+            ignoreFocusReturnInput = true;
+            frameHistory.Suspend();
+            match?.ClearInput();
         }
 
         void OpenFrameReport()

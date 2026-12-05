@@ -16,7 +16,7 @@ namespace MiniFootball
         bool WhistleForTackle(Athlete tackler, float ballDistance)
         {
             Athlete victim = tackler.ChallengeTarget;
-            if (victim == null || victim.SentOff || phase != Phase.Live) return false;
+            if (IsPractice || victim == null || victim.SentOff || phase != Phase.Live) return false;
             Vector3 delta = Flat(victim.Position - tackler.Position);
             var verdict = MatchRules.JudgeTackle(delta.magnitude, ballDistance,
                 carrier == victim && ball.position.y <= .75f, tackler.ChallengeSpeed,
@@ -51,7 +51,7 @@ namespace MiniFootball
         void MarkOffsidePositions(Athlete passer, RestartKind delivery)
         {
             offsideCandidates = 0;
-            if (!MatchRules.OffsideApplies(teams[0].Length, delivery)) return;
+            if (IsPractice || !MatchRules.OffsideApplies(teams[0].Length, delivery)) return;
             int sign = Sign(passer);
             float deepest = float.NegativeInfinity, second = float.NegativeInfinity;
             foreach (Athlete opponent in teams[1 - passer.Team])
