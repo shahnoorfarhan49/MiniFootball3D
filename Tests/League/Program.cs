@@ -80,8 +80,18 @@ finally
 
 Console.WriteLine("League checks passed: database, squad validation, schedule, scoring, tie-breakers, statistics and save round trip.");
 
+BindingChecks.Run();
 BoundaryChecks.Run();
 Console.WriteLine("Pitch boundary checks passed for both ends, last touches, the goal mouth and fast crossings.");
 
 TacticsChecks.Run();
 Console.WriteLine("Tactics checks passed for attacking shape, pressing, pass selection, interception and goalkeeping.");
+
+DisciplineChecks.Run();
+DeliveryChecks.Run();
+ControlChecks.Run();
+CareerChecks.Run();
+FrameChecks.Run();
+PracticeChecks.Run();
+
+if (args.Contains("--profile")) TacticsChecks.Profile();

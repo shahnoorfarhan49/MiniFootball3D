@@ -3,36 +3,51 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace MiniFootball
 {
-    public sealed class FootballGame : MonoBehaviour
+    public sealed partial class FootballGame : MonoBehaviour
     {
+        [HideInInspector] public int GeneratedVersion;
         public Camera MatchCamera;
         public GameObject CharacterPrefab, BallPrefab;
         public Material HighlightMaterial;
 
-        enum ScreenPage { Main, Create, Hub, Match, Pause, Result, Champion, Settings }
-        enum HubTab { Standings, Fixtures, Squad, Statistics }
+        enum ScreenPage { Main, Arena, Create, Hub, Match, Pause, Result, Champion, Settings, Teams, Tactics, FrameReport, Controls }
+        enum HubTab { Standings, Fixtures, Squad, Statistics, CareerDesk }
 
-        static readonly Color Background = new Color32(13, 19, 32, 255);
-        static readonly Color PanelColor = new Color32(23, 33, 51, 255);
-        static readonly Color RowColor = new Color32(30, 43, 65, 255);
-        static readonly Color Muted = new Color32(171, 189, 214, 255);
-        static readonly Color Accent = new Color32(124, 243, 176, 255);
+        static readonly Color Background = new Color32(12, 26, 31, 255);
+        static readonly Color PanelColor = new Color32(21, 40, 45, 255);
+        static readonly Color RowColor = new Color32(33, 54, 59, 255);
+        static readonly Color Muted = new Color32(178, 199, 193, 255);
+        static readonly Color Accent = new Color32(210, 244, 103, 255);
         static readonly Color Alert = new Color32(255, 182, 136, 255);
-        static readonly Color Text = new Color32(244, 248, 255, 255);
+        static readonly Color Text = new Color32(244, 244, 229, 255);
 
-        ScreenPage page, settingsReturn;
+        enum Competition { League, Cup, Exhibition }
+        Competition competition;
+        ScreenPage page, settingsReturn, teamReturn, tacticsReturn;
+        Season exhibition;
+        Season ActiveSeason => competition == Competition.Exhibition ? exhibition : season;
+        int friendlyHome, friendlyAway;
+        MatchFormat draftFormat;
+        TacticalShape draftShape;
+        FootballDifficulty draftDifficulty;
+        static readonly string[] HubLabels = { "Table", "Fixtures", "Squad", "Players", "Club office" };
+        Texture2D ring, disc;
+        string CompetitionTitle => competition == Competition.Exhibition ? "Friendly" :
+            competition == Competition.Cup ? "Club cup" : $"League  /  Round {match.Fixture.Round + 1}";
+        string MatchTeam(int side) => ActiveSeason.Team(side == 0 ? match.ControlledClub : match.Opponent);
+        static Color ClubKit(Season data, int club) => League.Kits[club == League.UserClub ? data.Primary : club];
+        static Season CopySeason(Season data) => JsonUtility.FromJson<Season>(JsonUtility.ToJson(data));
         static readonly string[] GraphicsPresets = { "Low", "Medium", "High" };
         HubTab tab;
         Season season;
         Match match;
-        Keyboard Keys => Keyboard.current;
         string clubInput = "", feedback = "";
         int primary = 7, trim = 0, badge, selectedSlot = -1, fixtureRound, statsClub = League.UserClub;
         bool fictional, confirmReset, confirmExit, savedResult;
+        bool ignoreFocusReturnInput;
         readonly List<int> selection = new List<int>();
         int[] lineup = Array.Empty<int>();
         GUIStyle normal, small, title, heading, button, field;
@@ -42,6 +57,7 @@ namespace MiniFootball
         void Awake()
         {
             Time.timeScale = 1;
+            FootballControls.Load();
             MatchPresentation.Initialize(MatchCamera);
             season = League.Load();
             SetBackdrop();
@@ -56,22 +72,41 @@ namespace MiniFootball
 
         void Update()
         {
-            if (page == ScreenPage.Settings && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (!Application.isFocused) return;
+            // The Input System synchronizes device state on focus return. Consume that frame
+            // so a key used in another window cannot start a strike or confirm a binding.
+            if (ignoreFocusReturnInput)
+            {
+                ignoreFocusReturnInput = false;
+                return;
+            }
+            if (page == ScreenPage.Controls) { UpdateControls(); return; }
+            bool back = FootballControls.Pressed(FootballButton.Pause);
+            if (page == ScreenPage.FrameReport && back) { page = reportReturn; return; }
+            if (page == ScreenPage.Arena && back) { page = ScreenPage.Main; return; }
+            if (page == ScreenPage.Teams && back) { page = teamReturn; return; }
+            if (page == ScreenPage.Tactics && back) { page = tacticsReturn; return; }
+            if (page == ScreenPage.Settings && back)
             {
                 page = settingsReturn;
                 return;
             }
-            if (page == ScreenPage.Match && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (page == ScreenPage.Match && back)
             {
                 SetPause(true);
                 return;
             }
-            if (page == ScreenPage.Pause && Keys?.escapeKey.wasPressedThisFrame == true)
+            if (page == ScreenPage.Pause && back)
             {
                 SetPause(false);
                 return;
             }
             if (page != ScreenPage.Match) return;
+            if (match.IsPractice)
+            {
+                if (FootballControls.Pressed(FootballButton.Retry)) { match.RetryPractice(); return; }
+                if (match.PracticeComplete) return;
+            }
             if (match.Finished)
             {
                 Time.timeScale = 0;
@@ -80,7 +115,7 @@ namespace MiniFootball
                 CommitResult();
                 return;
             }
-            match.Input(Keys);
+            match.Input();
         }
 
         void FixedUpdate()
@@ -91,6 +126,7 @@ namespace MiniFootball
         void LateUpdate()
         {
             if (page == ScreenPage.Match) match.UpdateCamera();
+            CaptureFrame();
         }
 
         void SetBackdrop()
@@ -118,15 +154,27 @@ namespace MiniFootball
 
         void CommitResult()
         {
-            var copy = JsonUtility.FromJson<Season>(JsonUtility.ToJson(season));
-            League.FinishRound(copy, copy.Next, match.UserScore, match.OpponentScore, match.Appearances, match.Goals, match.Assists);
+            if (competition == Competition.Exhibition) { savedResult = true; return; }
+            var copy = CopySeason(season);
+            if (competition == Competition.Cup)
+            {
+                if (!Career.FinishCup(copy, match.Fixture, match.UserScore, match.OpponentScore,
+                        match.Appearances, match.Goals, match.Assists))
+                {
+                    feedback = "This cup fixture no longer matches the saved bracket.";
+                    return;
+                }
+            }
+            else
+                League.FinishRound(copy, copy.Next, match.UserScore, match.OpponentScore, match.Appearances, match.Goals, match.Assists);
             savedResult = Persist(copy);
         }
 
         void OpenEditor()
         {
             clubInput = "";
-            primary = 7; trim = 0; badge = 0; selectedSlot = -1; fictional = false;
+            primary = 7; trim = 0; badge = 0; selectedSlot = -1; fictional = true;
+            draftFormat = MatchFormat.SixASide;
             selection.Clear();
             lineup = Array.Empty<int>();
             feedback = "";
@@ -148,13 +196,23 @@ namespace MiniFootball
         void StartMatch()
         {
             if (season.Next == null) return;
-            if (!CharacterPrefab || !CharacterPrefab.GetComponentInChildren<Animator>(true))
+            LaunchMatch(season, season.Next, League.UserClub, Competition.League);
+        }
+
+        void StartCupMatch(Fixture fixture) => LaunchMatch(season, fixture, League.UserClub, Competition.Cup);
+
+        void LaunchMatch(Season data, Fixture fixture, int controlledClub, Competition kind)
+        {
+            if (GeneratedVersion < 3 || !CharacterPrefab || !BallPrefab || !MatchCamera || !GetComponent<MatchAudio>() ||
+                !CharacterPrefab.GetComponent<FootballMotion>())
             {
                 feedback = "Regenerate this scene with MiniFootball > Build Complete Game in the Editor.";
                 return;
             }
             feedback = "";
-            match = new Match(season, season.Next, CharacterPrefab, BallPrefab, MatchCamera, HighlightMaterial);
+            competition = kind;
+            frameHistory.Reset();
+            match = new Match(data, fixture, CharacterPrefab, BallPrefab, MatchCamera, HighlightMaterial, controlledClub);
             Time.timeScale = 1;
             page = ScreenPage.Match;
         }
@@ -173,7 +231,13 @@ namespace MiniFootball
             match = null;
             Time.timeScale = 1;
             SetBackdrop();
-            OpenHub();
+            if (competition == Competition.Exhibition) { page = teamReturn; exhibition = null; }
+            else
+            {
+                OpenHub();
+                if (competition == Competition.Cup) tab = HubTab.CareerDesk;
+            }
+            competition = Competition.League;
         }
 
         void InitStyles()
@@ -186,6 +250,7 @@ namespace MiniFootball
             field = new GUIStyle(GUI.skin.textField) { fontSize = 22, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(12, 12, 0, 0) };
             field.normal.textColor = Text;
             field.focused.textColor = Text;
+            disc = Circle(false); ring = Circle(true);
             badgeTextures = Enumerable.Range(0, League.Badges.Length).Select(BuildBadge).ToArray();
         }
 
@@ -213,6 +278,8 @@ namespace MiniFootball
         void OnDestroy()
         {
             MatchPresentation.Shutdown();
+            if (disc) Destroy(disc);
+            if (ring) Destroy(ring);
             if (badgeTextures == null) return;
             foreach (Texture2D texture in badgeTextures) Destroy(texture);
         }
@@ -242,7 +309,14 @@ namespace MiniFootball
             button.normal.textColor = !enabled ? Muted : highlight ? Background : Text;
             button.hover.textColor = button.normal.textColor;
             button.active.textColor = button.normal.textColor;
-            using (new GuiEnabled(enabled)) return GUI.Button(rect, label, button);
+            button.normal.background = null;
+            if (enabled && hover) Fill(R(rect.x, rect.y, 3, rect.height), highlight ? Background : Accent);
+            using (new GuiEnabled(enabled))
+            {
+                if (!GUI.Button(rect, label, button)) return false;
+                MatchAudio.Menu();
+                return true;
+            }
         }
 
         readonly struct GuiEnabled : IDisposable
@@ -262,10 +336,14 @@ namespace MiniFootball
 
         void OnGUI()
         {
+            // Live overlays only draw. The drill result card also accepts button clicks.
+            if (page == ScreenPage.Match && !(match.IsPractice && match.PracticeComplete) &&
+                Event.current.type != EventType.Repaint) return;
             if (normal == null) InitStyles();
             float scale = Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
             bool overlay = page == ScreenPage.Match || page == ScreenPage.Pause || page == ScreenPage.Result;
-            if (!overlay) Fill(R(0, 0, Screen.width, Screen.height), Background);
+            if (!overlay)
+                Fill(R(0, 0, Screen.width, Screen.height), page == ScreenPage.Main ? new Color(.03f,.08f,.095f,.28f) : Background);
             Matrix4x4 old = GUI.matrix;
             GUI.matrix = Matrix4x4.TRS(new Vector3((Screen.width - 1280 * scale) / 2, (Screen.height - 720 * scale) / 2), Quaternion.identity, new Vector3(scale, scale, 1));
             try
@@ -273,12 +351,17 @@ namespace MiniFootball
                 switch (page)
                 {
                     case ScreenPage.Main: MainMenu(); break;
-                    case ScreenPage.Settings: Settings(); break;
+                    case ScreenPage.Teams: TeamSelect(); break;
+                    case ScreenPage.Tactics: TacticsScreen(); break;
+                    case ScreenPage.Controls: ControlsPanel(); break;
+                    case ScreenPage.Settings: SettingsPanel(); break;
                     case ScreenPage.Create: CreateClub(); break;
                     case ScreenPage.Hub: Hub(); break;
-                    case ScreenPage.Match: Scoreboard(); break;
-                    case ScreenPage.Pause: Pause(); break;
-                    case ScreenPage.Result: Result(); break;
+                    case ScreenPage.Arena: ArenaMenu(); break;
+                    case ScreenPage.Match: if (match.IsPractice) PracticeHud(); else MatchHud(); break;
+                    case ScreenPage.Pause: if (match.IsPractice) PracticePause(); else PausePanel(); break;
+                    case ScreenPage.Result: ResultsPanel(); break;
+                    case ScreenPage.FrameReport: FrameReportPanel(); break;
                     case ScreenPage.Champion: Champion(); break;
                 }
             }
@@ -287,64 +370,42 @@ namespace MiniFootball
 
         void MainMenu()
         {
-            for (int i = 0; i < 8; i++) Fill(R(658 + i * 76, 55, 70, 610), i % 2 == 0 ? PanelColor : RowColor);
-            Fill(R(730, 358, 470, 3), Muted);
-            Fill(R(730, 120, 3, 480), Muted); Fill(R(1197, 120, 3, 480), Muted);
-            Fill(R(730, 120, 470, 3), Muted); Fill(R(730, 597, 470, 3), Muted);
-            Crest(R(835, 218, 258, 258), 0, Accent);
-            Label(R(70, 170, 570, 76), "MiniFootball", title);
-            Label(R(73, 250, 526, 46), "Five-a-side league", heading, Muted);
-            if (Button(R(74, 356, 385, 56), "Continue Game", season != null, season != null)) { OpenHub(); return; }
-            if (Button(R(74, 427, 385, 56), "New Season", season == null))
-            {
-                if (season == null) { OpenEditor(); return; }
-                confirmReset = true;
-            }
-            if (Button(R(846, 594, 235, 46), "Match Settings")) { OpenSettings(); return; }
+            Fill(R(0, 0, 575, 720), Background);
+            Fill(R(575, 0, 5, 720), Accent);
+            Label(R(60, 75, 450, 42), "Match centre", heading, Accent);
+            Label(R(56, 138, 515, 85), "MiniFootball", title);
             if (confirmReset)
             {
-                Label(R(74, 503, 530, 28), "Starting a new season replaces the saved results and stats.", small, Alert);
-                if (Button(R(74, 538, 185, 44), "Keep Current Club", true))
+                Label(R(60, 260, 480, 45), "Start a new season?", heading);
+                Label(R(61, 307, 470, 50), "Your current league results will be replaced.", normal, Muted);
+                if (Button(R(60, 384, 446, 56), "Keep current club", true))
                 {
-                    if (Persist(League.NewSeason(season.ClubName, season.Primary, season.Trim, season.Badge, season.Squad, season.Fictional))) OpenHub();
+                    if (Persist(League.RenewSeason(season))) OpenHub();
                     return;
                 }
-                if (Button(R(270, 538, 189, 44), "Create New Club")) { OpenEditor(); return; }
-                if (Button(R(74, 591, 185, 40), "Cancel")) confirmReset = false;
-                Feedback(270, 595, 365);
+                if (Button(R(60, 453, 446, 48), "Create another club")) { OpenEditor(); return; }
+                if (Button(R(60, 515, 446, 48), "Cancel")) confirmReset = false;
+                Feedback(60, 584, 460);
+                return;
             }
+            string summary = season == null ? "Create a club and enter the league." :
+                season.ClubName + "   /   " + (season.Next == null ? "Season complete" : $"Round {season.Next.Round + 1} of 7");
+            Label(R(60, 232, 500, 50), summary, normal, Muted);
+            if (Button(R(60, 320, 445, 60), season == null ? "Create club" : "Continue career", true))
+            {
+                if (season == null) OpenEditor(); else OpenHub();
+                return;
+            }
+            if (Button(R(60, 396, 445, 52), "Friendly match")) { OpenTeams(); return; }
+            if (Button(R(60, 461, 445, 52), "Match settings")) { OpenSettings(); return; }
+            if (Button(R(60, 526, 445, 52), "Practice arena")) { feedback = ""; page = ScreenPage.Arena; return; }
+            if (season != null && Button(R(60, 602, 445, 44), "New season")) confirmReset = true;
         }
 
         void OpenSettings()
         {
             settingsReturn = page;
             page = ScreenPage.Settings;
-        }
-
-        void Settings()
-        {
-            Label(R(170, 75, 820, 68), "Match settings", title);
-            Fill(R(170, 170, 940, 360), PanelColor);
-            Label(R(205, 200, 310, 44), "Graphics quality");
-            for (int i = 0; i < GraphicsPresets.Length; i++)
-                if (Button(R(528 + i * 183, 200, 172, 44), GraphicsPresets[i], MatchPresentation.Preset == i))
-                    MatchPresentation.Preset = i;
-
-            Label(R(205, 278, 310, 44), "Frame rate limit");
-            if (Button(R(528, 278, 172, 44), "30 FPS", MatchPresentation.FrameRate == 30)) MatchPresentation.FrameRate = 30;
-            if (Button(R(711, 278, 172, 44), "60 FPS", MatchPresentation.FrameRate == 60)) MatchPresentation.FrameRate = 60;
-
-            Label(R(205, 356, 310, 44), "Broadcast camera height");
-            float height = MatchPresentation.CameraHeight;
-            if (Button(R(528, 356, 80, 44), "−", false, height > 10)) MatchPresentation.CameraHeight = Mathf.Max(10, height - 1);
-            Label(R(620, 356, 150, 44), height.ToString("0") + " m", normal, Text, TextAnchor.MiddleCenter);
-            if (Button(R(785, 356, 80, 44), "+", false, height < 22)) MatchPresentation.CameraHeight = Mathf.Min(22, height + 1);
-
-            Label(R(205, 434, 310, 44), "Goal replays");
-            if (Button(R(528, 434, 172, 44), MatchPresentation.Replays ? "On" : "Off", MatchPresentation.Replays))
-                MatchPresentation.Replays = !MatchPresentation.Replays;
-            if (Button(R(863, 560, 247, 48), settingsReturn == ScreenPage.Pause ? "Back to Match" : "Main Menu", true))
-                page = settingsReturn;
         }
 
         void CreateClub()
@@ -383,16 +444,19 @@ namespace MiniFootball
                 feedback = "";
             }
 
-            Label(R(819, 147, 380, 30), "Starting five & reserve", heading);
+            Label(R(819, 147, 380, 30), draftFormat == MatchFormat.SixASide ? "Starting six" : "Starting five & reserve", heading);
             Label(R(819, 185, 380, 24), "Select two rows to swap their places.", small, Muted);
             Lineup(819, 218, 385, id => fictional ? League.Players[id].FictionalName : League.Players[id].Name);
-            Label(R(819, 505, 385, 24), "Start GK, DEF, MID, FWD and one extra outfielder.", small, Muted);
-            Label(R(819, 540, 385, 28), "The sixth slot is the substitute.", small, Muted);
+            Label(R(819, 505, 385, 24), "First five slots require a keeper, defender, mid and forward.", small, Muted);
+            if (Button(R(819, 543, 186, 40), "5v5 + reserve", draftFormat == MatchFormat.FiveASide)) draftFormat = MatchFormat.FiveASide;
+            if (Button(R(1013, 543, 191, 40), "6v6", draftFormat == MatchFormat.SixASide)) draftFormat = MatchFormat.SixASide;
 
             bool valid = League.ValidSquad(lineup) && !string.IsNullOrWhiteSpace(clubInput) && primary != trim;
-            if (Button(R(934, 635, 291, 50), "Start Season", true, valid))
+            if (Button(R(934, 635, 291, 50), "Start season", true, valid))
             {
-                if (Persist(League.NewSeason(clubInput.Trim(), primary, trim, badge, lineup, fictional))) OpenHub();
+                var created = League.NewSeason(clubInput.Trim(), primary, trim, badge, lineup, fictional);
+                created.Format = draftFormat;
+                if (Persist(created)) OpenHub();
             }
             if (selection.Count == 6 && !League.ValidSquad(lineup) && feedback.Length == 0)
                 Label(R(52, 641, 850, 32), "Adjust the starting positions or select a different squad.", small, Alert);
@@ -409,7 +473,11 @@ namespace MiniFootball
                 Rect swatch = R(72 + 38 * i, y + 28, 32, 26);
                 Fill(swatch, League.Kits[i]);
                 if (color == i) Label(swatch, "✓", small, FootballArt.Ink, TextAnchor.MiddleCenter);
-                if (GUI.Button(swatch, GUIContent.none, GUIStyle.none)) color = i;
+                if (GUI.Button(swatch, GUIContent.none, GUIStyle.none))
+                {
+                    color = i;
+                    MatchAudio.Menu();
+                }
             }
         }
 
@@ -439,17 +507,24 @@ namespace MiniFootball
             }
         }
 
-        static string SlotName(int slot) => slot == 0 ? "GK" : slot == 5 ? "SUB" : $"XI {slot + 1}";
+        string SlotName(int slot) => slot == 0 ? "GK" :
+            slot == 5 && (page == ScreenPage.Create ? draftFormat : season.Format) == MatchFormat.FiveASide ? "SUB" : $"{slot + 1:00}";
 
         void Hub()
         {
             Crest(R(52, 37, 64, 64), season.Badge, League.Kits[season.Primary]);
             Label(R(128, 39, 770, 61), season.ClubName, title);
             if (Button(R(1080, 52, 145, 43), "Main Menu")) { page = ScreenPage.Main; return; }
-            string[] labels = { "Standings", "Fixtures", "Squad", "Player Stats" };
-            for (int i = 0; i < labels.Length; i++)
+            if (Button(R(749, 52, 147, 43), "Friendly")) { OpenTeams(); return; }
+            if (Button(R(911, 52, 152, 43), "Tactics")) { OpenTactics(); return; }
+            for (int i = 0; i < HubLabels.Length; i++)
             {
-                if (!Button(R(52 + 160 * i, 128, 149, 44), labels[i], (int)tab == i)) continue;
+                if (!Button(R(52 + 236 * i, 128, 225, 44), HubLabels[i], (int)tab == i)) continue;
+                if ((HubTab)i == HubTab.Squad && tab != HubTab.Squad)
+                {
+                    lineup = (int[])season.Squad.Clone();
+                    selectedSlot = -1;
+                }
                 tab = (HubTab)i;
                 feedback = "";
             }
@@ -457,6 +532,7 @@ namespace MiniFootball
 
             switch (tab)
             {
+                case HubTab.CareerDesk: CareerPanel(); break;
                 case HubTab.Standings: Standings(); break;
                 case HubTab.Fixtures: Fixtures(); break;
                 case HubTab.Squad: Squad(); break;
@@ -514,7 +590,7 @@ namespace MiniFootball
 
         void Squad()
         {
-            Label(R(75, 207, 520, 34), "Starting five & substitute", heading);
+            Label(R(75, 207, 520, 34), season.Format == MatchFormat.SixASide ? "Starting six" : "Starting five & substitute", heading);
             Lineup(75, 254, 514, season.Player);
             Label(R(620, 208, 570, 34), "Free agents", heading);
             int j = 0;
@@ -525,7 +601,7 @@ namespace MiniFootball
                 Label(R(637, y, 536, 41), season.Player(id) + "   ·   " + RoleName(League.Players[id].Position), normal, Muted);
             }
             Label(R(620, 371, 570, 29), "Select two roster rows to swap their places.", small, Muted);
-            Label(R(620, 406, 570, 29), "Start GK, DEF, MID, FWD and one extra outfielder.", small, Muted);
+            Label(R(620, 406, 570, 29), "First five slots require a keeper, defender, mid and forward.", small, Muted);
             bool dirty = !lineup.SequenceEqual(season.Squad);
             if (Button(R(620, 454, 239, 44), "Save Lineup", true, dirty && League.ValidSquad(lineup)))
             {
@@ -553,94 +629,13 @@ namespace MiniFootball
             int[] players = statsClub == 8 ? Enumerable.Range(42, 8).Except(season.Squad).ToArray() : League.Squad(season, statsClub);
             for (int i = 0; i < players.Length; i++)
             {
-                Footballer p = League.Players[players[i]];
+                Footballer p = Career.Player(season, players[i]);
                 float y = 289 + 49 * i;
                 Fill(R(75, y, 1126, 42), RowColor);
                 Label(R(90, y, 325, 42), $"#{p.Number}   {season.Player(p.Id)}");
                 string[] values = { RoleName(p.Position), p.Speed.ToString(), p.Shooting.ToString(), p.Passing.ToString(), p.Defending.ToString(),
                     p.Stamina.ToString(), p.Goalkeeping.ToString(), season.Appearances[p.Id].ToString(), season.Goals[p.Id].ToString(), season.Assists[p.Id].ToString() };
                 for (int n = 0; n < values.Length; n++) Label(R(start + n * step, y, step, 42), values[n], small, n >= 7 ? Accent : Text, TextAnchor.MiddleCenter);
-            }
-        }
-
-        void Scoreboard()
-        {
-            Fill(R(266, 18, 748, 59), PanelColor);
-            Fill(R(267, 18, 6, 59), League.Kits[season.Primary]);
-            Crest(R(283, 28, 36, 36), season.Badge, League.Kits[season.Primary]);
-            Fill(R(1007, 18, 6, 59), League.Kits[match.Opponent]);
-            Label(R(326, 18, 211, 59), season.ClubName, normal, Text, TextAnchor.MiddleRight);
-            Label(R(549, 18, 182, 59), ResultLine, heading, Accent, TextAnchor.MiddleCenter);
-            Label(R(742, 18, 255, 59), season.Team(match.Opponent));
-            Fill(R(593, 78, 94, 34), Background);
-            Label(R(593, 78, 94, 34), match.Clock, normal, Text, TextAnchor.MiddleCenter);
-            if (match.IsReplaying)
-            {
-                Fill(R(34, 625, 245, 48), PanelColor);
-                Label(R(52, 625, 211, 48), "Goal replay", heading, Accent);
-                return;
-            }
-            if (!string.IsNullOrWhiteSpace(match.Notice))
-            {
-                Fill(R(376, 140, 528, 54), PanelColor);
-                Label(R(386, 140, 508, 54), match.Notice, heading, Accent, TextAnchor.MiddleCenter);
-            }
-            Fill(R(34, 625, 304, 65), PanelColor);
-            Label(R(49, 632, 272, 28), season.Player(match.SelectedId));
-            Fill(R(49, 669, 272, 6), RowColor);
-            Fill(R(49, 669, 272 * match.Energy, 6), Accent);
-            if (match.ShotCharge > 0)
-            {
-                Fill(R(34, 583, 304, 37), PanelColor);
-                Label(R(48, 585, 74, 31), "Power", small);
-                Fill(R(125, 598, 188, 7), RowColor);
-                Fill(R(125, 598, 188 * match.ShotCharge, 7), Alert);
-            }
-            Fill(R(361, 644, 884, 46), PanelColor);
-            Label(R(372, 644, 862, 46), "WASD Move     Shift Sprint     J Pass     Hold K Shoot     L Tackle     Q Switch     Esc Pause / Sub", small, Text, TextAnchor.MiddleCenter);
-        }
-
-        void Pause()
-        {
-            Fill(R(0, 0, 1280, 720), new Color(0, 0, 0, .68f));
-            Fill(R(342, 88, 596, 546), PanelColor);
-            Label(R(380, 113, 520, 66), "Match paused", title);
-            if (Button(R(380, 197, 250, 46), "Resume", true)) { SetPause(false); return; }
-            if (Button(R(646, 197, 254, 46), "Match Settings")) { OpenSettings(); return; }
-            Label(R(380, 264, 520, 33), match.SubUsed ? "Substitution used" : "Bring on " + season.Player(match.ReserveId), heading);
-            if (!match.SubUsed)
-            {
-                for (int slot = 1; slot < 5; slot++)
-                {
-                    int current = match.StarterId(slot);
-                    if (Button(R(380, 312 + 46 * (slot - 1), 520, 39), "Replace " + season.Player(current), false, match.CanSub(slot)))
-                        match.Substitute(slot);
-                }
-            }
-            if (confirmExit)
-            {
-                Label(R(380, 507, 520, 30), "The current match result will be discarded.", small, Alert);
-                if (Button(R(380, 552, 250, 43), "Exit to League")) { EndMatchView(); return; }
-                if (Button(R(650, 552, 250, 43), "Cancel")) confirmExit = false;
-            }
-            else if (Button(R(380, 552, 520, 43), "Leave Match")) confirmExit = true;
-        }
-
-        void Result()
-        {
-            Fill(R(0, 0, 1280, 720), new Color(0, 0, 0, .72f));
-            Fill(R(270, 154, 740, 410), PanelColor);
-            Label(R(290, 186, 700, 62), "Full time", title, Text, TextAnchor.MiddleCenter);
-            Label(R(290, 277, 700, 59), ResultLine, title, Accent, TextAnchor.MiddleCenter);
-            Label(R(290, 351, 700, 39), $"{season.ClubName}  ·  {season.Team(match.Opponent)}", normal, Text, TextAnchor.MiddleCenter);
-            if (savedResult)
-            {
-                if (Button(R(468, 463, 344, 47), "Return to League", true)) EndMatchView();
-            }
-            else
-            {
-                Feedback(324, 412, 660);
-                if (Button(R(468, 463, 344, 47), "Retry Save", true)) CommitResult();
             }
         }
 

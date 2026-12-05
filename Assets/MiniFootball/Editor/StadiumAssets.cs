@@ -43,13 +43,38 @@ namespace MiniFootball.Editor
                     float blades = (float)random.NextDouble() * 8f - 4f;
                     float grain = 2.2f * Mathf.Sin(x * 3.7f + y * .74f);
                     float shade = band * 7f + blades + grain;
-                    grass[y * w + x] = new Color32((byte)(54 + .56f * shade),
-                        (byte)(127 + shade), (byte)(76 + .65f * shade), 255);
+                    float worldX = Mathf.Lerp(-16, 16, (x + .5f) / w);
+                    float goalDepth = Mathf.Abs(worldZ) - (FootballArt.HalfLength - 1.45f);
+                    float traffic = Mathf.Exp(-.20f * worldX * worldX - .32f * goalDepth * goalDepth)
+                        + .24f * Mathf.Exp(-.045f * worldX * worldX - .07f * worldZ * worldZ);
+                    float wear = Mathf.Clamp01(traffic * (.6f + .55f * Mathf.PerlinNoise(x * .08f, y * .08f)));
+                    grass[y * w + x] = new Color32((byte)(54 + .56f * shade + 43 * wear),
+                        (byte)(127 + shade - 12 * wear), (byte)(76 + .65f * shade - 15 * wear), 255);
                 }
             }
             var turf = stadium.transform.Find("Turf").GetComponent<MeshRenderer>();
             turf.sharedMaterial = TexturedMaterial(root, "Mown grass", w, h, grass, .12f);
             stadium.GetComponent<BoxCollider>().sharedMaterial = ContactMaterial(root, "Grass contact", .38f, .32f);
+        }
+
+        public static Material CrowdPalette(string root)
+        {
+            var palette = new Color32[] {
+                new Color32(67, 90, 104, 255), new Color32(154, 87, 78, 255),
+                new Color32(178, 186, 170, 255), new Color32(78, 115, 135, 255),
+                new Color32(221, 179, 145, 255), new Color32(189, 145, 110, 255),
+                new Color32(152, 107, 78, 255), new Color32(104, 72, 54, 255)
+            };
+            var material = TexturedMaterial(root, "Supporter palette", palette.Length, 1, palette, .18f);
+            var texture = material.GetTexture("_BaseMap") as Texture2D;
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.anisoLevel = 0;
+            // Distant supporters are seat-facing silhouettes, also visible from behind each terrace.
+            material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            EditorUtility.SetDirty(texture);
+            EditorUtility.SetDirty(material);
+            return material;
         }
 
         public static void PrepareBall(GameObject ball, string root)

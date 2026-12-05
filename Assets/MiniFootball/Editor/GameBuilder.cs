@@ -67,7 +67,7 @@ namespace MiniFootball.Editor
                 GameObject ballObject = FootballArt.Ball(Paint);
                 StadiumAssets.PrepareBall(ballObject, Root);
                 GameObject ballPrefab = SavePrefab(ballObject, "Ball");
-                GameObject stadium = FootballArt.Stadium(Paint);
+                GameObject stadium = FootballArt.Stadium(Paint, StadiumAssets.CrowdPalette(Root));
                 StadiumAssets.Prepare(stadium, Root);
                 GameObject stadiumPrefab = SavePrefab(stadium, "Stadium");
                 PrefabUtility.InstantiatePrefab(stadiumPrefab, building);
@@ -95,6 +95,16 @@ namespace MiniFootball.Editor
                 RenderSettings.sun = sunlight;
 
                 var game = new GameObject("MiniFootball Game").AddComponent<FootballGame>();
+                var audio = game.gameObject.AddComponent<MatchAudio>();
+                AudioClip Clip(string file) => AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/MiniFootball/Audio/" + file + ".wav")
+                    ?? throw new InvalidOperationException("Missing original audio clip " + file);
+                audio.Terrace = Clip("Terrace");
+                audio.Theme = Clip("ClubTheme");
+                audio.Goal = Clip("GoalRoar");
+                audio.Boot = Clip("Boot");
+                audio.Referee = Clip("Whistle");
+                audio.Select = Clip("Select");
+                game.GeneratedVersion = 3;
                 game.MatchCamera = camera;
                 game.CharacterPrefab = characterPrefab;
                 game.BallPrefab = ballPrefab;
@@ -162,6 +172,20 @@ namespace MiniFootball.Editor
             var geometry = stadium.GetComponentsInChildren<MeshFilter>(true);
             if (geometry.Length == 0 || geometry.Any(filter => !filter.sharedMesh || !EditorUtility.IsPersistent(filter.sharedMesh)))
                 throw new InvalidOperationException("One or more stadium meshes did not survive prefab serialization.");
+            var stands = stadium.GetComponentsInChildren<LODGroup>(true);
+            if (stands.Length != 4)
+                throw new InvalidOperationException("Rebuild the stadium to generate both crowd meshes for each stand.");
+            foreach (LODGroup stand in stands)
+            {
+                var levels = stand.GetLODs();
+                if (levels.Length != 2 || levels.Any(level => level.renderers.Length != 1 || !level.renderers[0]))
+                    throw new InvalidOperationException("Invalid crowd mesh tiers on " + stand.name);
+                var near = levels[0].renderers[0];
+                var far = levels[1].renderers[0];
+                if (!near.sharedMaterial || !near.sharedMaterial.GetTexture("_BaseMap") || near.sharedMaterial != far.sharedMaterial
+                    || near.GetComponent<MeshFilter>().sharedMesh.vertexCount <= far.GetComponent<MeshFilter>().sharedMesh.vertexCount)
+                    throw new InvalidOperationException("Invalid crowd palette or mesh detail on " + stand.name);
+            }
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(GameScenePath) == null)
                 throw new InvalidOperationException("Generate the MiniFootball scene before validating it.");
 
@@ -171,9 +195,12 @@ namespace MiniFootball.Editor
             try
             {
                 var game = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<FootballGame>(true)).Single();
-                if (!game.MatchCamera || game.CharacterPrefab != athlete || game.BallPrefab != ball || !game.HighlightMaterial)
+                if (game.GeneratedVersion != 3 || !game.MatchCamera || game.CharacterPrefab != athlete || game.BallPrefab != ball || !game.HighlightMaterial)
                     throw new InvalidOperationException("The generated scene has an incomplete match reference.");
-                Debug.Log("MiniFootball scene, player rig, animation controller, materials and match references validated.");
+                var audio = game.GetComponent<MatchAudio>();
+                if (!audio || !audio.Terrace || !audio.Goal || !audio.Referee || !audio.Boot || !audio.Theme || !audio.Select)
+                    throw new InvalidOperationException("Regenerate the v3 scene to connect its six audio clips.");
+                Debug.Log("MiniFootball scene, rig, controller, materials, audio and match references validated.");
             }
             finally
             {
@@ -187,6 +214,17 @@ namespace MiniFootball.Editor
             Animator animator = footballer.GetComponentInChildren<Animator>(true);
             if (!animator || !animator.avatar || !animator.avatar.isValid || !animator.avatar.isHuman || !animator.runtimeAnimatorController)
                 throw new InvalidOperationException("The generated footballer needs a valid humanoid avatar and controller.");
+            FootballAnimatorBuilder.ValidateFootwork(animator);
+            var clips = animator.runtimeAnimatorController.animationClips;
+            foreach (FootballAction action in Enum.GetValues(typeof(FootballAction)))
+            {
+                // Unity uses the standalone asset filename as the clip name on a fresh import.
+                var clip = clips.FirstOrDefault(candidate => candidate.name == action.ToString()
+                    || candidate.name == "Humanoid" + action);
+                if (!clip || (action != FootballAction.Celebrate && !AnimationUtility.GetAnimationEvents(clip).Any(
+                        ev => ev.functionName == nameof(FootballMotion.OnBallContact) && ev.intParameter == (int)action)))
+                    throw new InvalidOperationException("Rebuild the player controller and its " + action + " clip.");
+            }
             var appearance = footballer.GetComponent<AthleteAppearance>();
             var lod = footballer.GetComponentInChildren<LODGroup>(true);
             if (!footballer.GetComponent<FootballMotion>() || !appearance || !appearance.Near || !appearance.Far ||

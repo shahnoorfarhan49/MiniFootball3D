@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using Unity.Collections;
 using UnityEngine;
 
 namespace MiniFootball
@@ -10,7 +11,8 @@ namespace MiniFootball
     {
         // Assigned on the generated prefab. Both bodies use the same rig and material.
         public SkinnedMeshRenderer Near, Far;
-        public SkinnedMeshRenderer[] Hair;
+        public SkinnedMeshRenderer[] Hair, DistantHair;
+        public SkinnedMeshRenderer KeeperGloves;
         Texture2D kit;
         MaterialPropertyBlock overrides;
 
@@ -50,6 +52,16 @@ namespace MiniFootball
             {
                 Hair[i].gameObject.SetActive(i == style);
                 if (i == style) Hair[i].SetPropertyBlock(overrides);
+                if (DistantHair != null && i < DistantHair.Length)
+                {
+                    DistantHair[i].gameObject.SetActive(i == style);
+                    if (i == style) DistantHair[i].SetPropertyBlock(overrides);
+                }
+            }
+            if (KeeperGloves)
+            {
+                KeeperGloves.gameObject.SetActive(League.Players[id].Position == Role.Keeper);
+                KeeperGloves.SetPropertyBlock(overrides);
             }
         }
 
@@ -65,6 +77,8 @@ namespace MiniFootball
                     skin.SetBlendShapeWeight(index, (id * 37) % 101);
                 else if (shape.EndsWith("Cheekbones", StringComparison.Ordinal))
                     skin.SetBlendShapeWeight(index, (17 + id * 43) % 101);
+                else if (shape.EndsWith("NasalBridge", StringComparison.Ordinal))
+                    skin.SetBlendShapeWeight(index, (9 + id * 53) % 101);
             }
         }
 
@@ -83,22 +97,47 @@ namespace MiniFootball
             Color skin = Complexions[(id * 5 + id / 7) % Complexions.Length];
             Color hair = HairTones[(id * 3 + id / 5) % HairTones.Length];
             Color32 white = new Color32(236,234,225,255), dark = new Color32(35,37,44,255);
+            Color32 boot = (id % 4) switch
+            {
+                0 => dark,
+                1 => new Color32(70,65,85,255),
+                2 => new Color32(201,126,83,255),
+                _ => new Color32(84,123,128,255)
+            };
             Color32[] tiles = {
-                skin, primary, trim, primary, dark, hair, white, new Color32(66,52,41,255),
+                skin, primary, trim, primary, boot, hair, white, new Color32(66,52,41,255),
                 Color.Lerp(skin,new Color32(128,53,56,255),.46f), trim, Color.Lerp(hair,skin,.10f),
                 new Color32(111,116,116,255), Color.Lerp(primary,trim,.4f), Color.Lerp(skin,dark,.23f), white, trim
             };
-            var pixels = new Color32[Width * Height];
+            // This view aliases mip zero of the readable RGBA32 texture, including on substitutions.
+            var pixels = texture.GetPixelData<Color32>(0);
+            Color32 shirt = primary, sockStripe = Color.Lerp(primary, trim, .8f);
             for (int y = 0; y < Height; y++)
             for (int x = 0; x < Width; x++)
             {
-                pixels[y * Width + x] = y < Height / 2 ? tiles[x / 32 + y / 32 * 8] : (Color32)primary;
+                Color32 pixel = shirt;
+                if (y < Height / 2)
+                {
+                    int tile = x / 32 + y / 32 * 8;
+                    pixel = tiles[tile];
+                    int u = x % 32, v = y % 32;
+                    if (tile == 3 && (v == 24 || v == 25 || v == 28))
+                        pixel = sockStripe;
+                    if (tile == 1 || tile == 2 || tile == 3)
+                    {
+                        // A gentle two-tone knit repeats on the body, sleeves and socks.
+                        int thread = ((u + v / 2) % 4 == 0) ? -4 : 1;
+                        pixel.r = (byte)Mathf.Clamp(pixel.r + thread, 0, 255);
+                        pixel.g = (byte)Mathf.Clamp(pixel.g + thread, 0, 255);
+                        pixel.b = (byte)Mathf.Clamp(pixel.b + thread, 0, 255);
+                    }
+                }
+                pixels[y * Width + x] = pixel;
             }
 
             Color ink = primary.grayscale > .56f ? (Color)dark : white;
             DrawText(pixels, ShirtName(nameOnShirt), 114, 2, ink);
             DrawText(pixels, number.ToString(CultureInfo.InvariantCulture), 70, 5, ink);
-            texture.SetPixels32(pixels);
             texture.Apply(true, false);
         }
 
@@ -132,7 +171,7 @@ namespace MiniFootball
             {54,73,73,73,54},{6,73,73,41,30}
         };
 
-        static void DrawText(Color32[] pixels, string text, int bottom, int scale, Color32 ink)
+        static void DrawText(NativeArray<Color32> pixels, string text, int bottom, int scale, Color32 ink)
         {
             int left = (Width - (text.Length * 6 - 1) * scale) / 2;
             foreach (char ch in text)

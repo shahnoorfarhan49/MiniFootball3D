@@ -132,6 +132,18 @@ def body(detail, name):
     # Cut an armhole into each side of the shirt. Stitch each sleeve to its boundary
     # so the clavicle and deltoid remain one surface as the arms lower from the T-pose.
     count=len(jersey[0])
+    # Ink is printed on the actual back fabric. Use a continuous UV projection
+    # across the sewn torso so the print follows precisely the same skin weights.
+    for i in range(len(jersey)-1):
+        for j in range(count):
+            if math.sin(math.tau*(j+.5)/count) <= 0:
+                continue
+            poly = i * count + j
+            uv = []
+            for v in s.faces[poly]:
+                x, _, z = s.verts[v]
+                uv.append((.5 - x/.64, .504 + .49*max(0,min(1,(z-1.10)/.22))))
+            s.uvs[poly] = uv
     remove=set()
     armholes={}
     for side,center in [(1,0),(-1,count//2)]:
@@ -151,23 +163,10 @@ def body(detail, name):
     s.faces=[f for i,f in enumerate(s.faces) if i not in remove]
     s.uvs=[uv for i,uv in enumerate(s.uvs) if i not in remove]
     s.loft([(0,0,1.452,.092,.067),(0,0,1.471,.078,.061)],TRIM,"Chest",18)
-    s.loft([(0,0,.929,.171,.104),(0,0,.947,.177,.11)],TRIM,"Hips",22)
+    s.loft([(0,0,.929,.178,.111),(0,0,.947,.181,.114)],TRIM,"Hips",22)
     s.loft([(0,.003,.852,.167,.102),(0,.005,.92,.177,.113),(0,0,.952,.170,.108)],SHORTS,"Hips",22)
     s.loft([(0,0,1.432,.066,.061),(0,-.003,1.485,.055,.054),(0,-.005,1.55,.059,.061),
             (0,-.012,1.581,.060,.058)],SKIN,["Chest","Neck","Neck","Head"],16)
-    # A curved back print follows the shirt's cross sections and spine weights.
-    levels=[(1.07,.115,.156,.097,mix("Spine","Hips",.16)),(1.155,.122,.158,.103,"Spine"),
-            (1.235,.125,.174,.119,mix("Spine","Chest",.68)),(1.308,.123,.186,.125,"Chest"),
-            (1.356,.126,.193,.126,"Chest")]
-    rows=[]
-    for z,span,shirt_x,shirt_y,w in levels:
-        rows.append([s.v((x,shirt_y*math.sqrt(max(.01,1-(x/shirt_x)**2))+.004,z),w)
-                     for x in [span*(i/4-1) for i in range(9)]])
-    for i in range(len(rows)-1):
-        for j in range(8):
-            u0,u1=1-j/8,1-(j+1)/8
-            v0,v1=(levels[i][0]-1.07)/.286,(levels[i+1][0]-1.07)/.286
-            s.f([rows[i][j],rows[i+1][j],rows[i+1][j+1],rows[i][j+1]],None,[(u0,v0),(u0,v1),(u1,v1),(u1,v0)])
     # Small stitched chest patch and a slanted inset. Both panels follow the jersey's
     # chest bone, with a curved backing along the shirt rather than a flat floating tag.
     def chest_patch(outline, tile, depth):
@@ -182,6 +181,28 @@ def body(detail, name):
             s.f([verts[0],verts[i],verts[i+1]],tile)
     chest_patch([(.056,1.336),(.07,1.327),(.087,1.335),(.091,1.36),(.057,1.36)], CREST,.002)
     chest_patch([(.060,1.340),(.063,1.335),(.083,1.350),(.085,1.357)], JERSEY,.003)
+    # Woven contrast panels sweep from the outer rib cage towards the sternum.
+    # Sample columns individually so each panel follows the curvature of the chest.
+    for sign in (-1, 1):
+        last = None
+        for step in range(13):
+            t = step / 12
+            x = sign * (.012 + .14 * t)
+            z = 1.292 + .059 * t + .015 * t*t
+            width = .007 + .025 * t
+            points = []
+            for edge in (0, .12, 1):
+                level = z - edge * width
+                low = next(i for i in range(len(torso)-1) if torso[i][0] <= level <= torso[i+1][0])
+                f = (level-torso[low][0]) / (torso[low+1][0]-torso[low][0])
+                rx, ry = [(1-f)*torso[low][n]+f*torso[low+1][n] for n in (1,2)]
+                depth = (ry + .008) * math.sqrt(max(.02, 1 - (x/rx)**2))
+                points.append(s.v((x,-depth-.0025,level), "Chest"))
+            if last:
+                for n,tile in enumerate((TRIM, SEAM)):
+                    face = [last[n],last[n+1],points[n+1],points[n]]
+                    s.f(face if sign == 1 else face[::-1], tile)
+            last = points
     # Sculpted face sections from chin to crown, including jaw planes, brow, cheekbones and nasal bridge.
     head=[(1.531,.038,.052,-.031),(1.55,.057,.068,-.025),(1.577,.073,.078,-.012),(1.609,.082,.087,-.006),
           (1.637,.085,.091,-.006),(1.657,.084,.090,-.005),(1.686,.086,.091,-.004),
@@ -189,7 +210,13 @@ def body(detail, name):
     def face_shape(i,a,p):
         x,y,z=p
         front=max(0,-math.sin(a))
-        if i==5: y+=.005*front*min(1,abs(x)/.03)
+        # Zygomatic arches project laterally beneath recessed orbital sockets.
+        if i == 4:
+            cheek = math.exp(-((abs(x)-.052)/.028)**2)*front
+            y -= .008*cheek
+            z += .005*cheek
+        if i == 5: y += .007*front*min(1,abs(x)/.03)
+        if i in (0,1): y -= .005*front**3
         if i in [1,2,3]: x*=.95+.05*abs(math.cos(a))
         if i in [3,4]: y-=.004*front*min(1,abs(x)/.032)
         return x,y,z
@@ -205,20 +232,40 @@ def body(detail, name):
              (.866,.09,.004,.091,.109),(.917,.09,.002,.084,.098)],SHORTS,[UL,UL,UL,mix(UL,"Hips",.38),"Hips"])
         leg([(.66,.097,0,.080,.086),(.675,.097,0,.082,.088)],TRIM,UL)
         leg([(.415,.101,-.008,.047,.052),(.463,.101,-.017,.053,.059),(.5,.10,-.023,.057,.062),
-             (.55,.099,-.011,.056,.067),(.619,.099,0,.065,.078),(.695,.097,0,.074,.085)],
+             (.55,.099,-.011,.056,.067),(.619,.099,-.004,.071,.081),(.695,.097,-.002,.078,.089)],
             SKIN,[LL,mix(LL,UL,.28),mix(UL,LL,.50),UL,UL,UL])
-        leg([(.10,.105,.004,.034,.042),(.153,.104,.009,.032,.041),(.227,.103,.015,.040,.052),
-             (.322,.102,.020,.053,.065),(.377,.101,.008,.055,.062),(.427,.101,-.006,.047,.053)],SOCK,LL)
+        leg([(.10,.105,.004,.034,.042),(.153,.104,.009,.032,.041),(.227,.103,.017,.043,.056),
+             (.322,.102,.023,.054,.069),(.377,.101,.008,.055,.062),(.427,.101,-.006,.047,.053)],SOCK,LL)
         leg([(.403,.101,-.003,.050,.056),(.422,.101,-.005,.05,.056)],TRIM,LL)
         # Shaped boot upper and sole. The toe projects forward and the heel sits behind the ankle.
         leg([(.024,.105,-.068,.055,.139),(.039,.105,-.071,.057,.141),(.062,.105,-.069,.057,.134),
              (.086,.105,-.049,.05,.109),(.114,.105,-.013,.04,.064),(.125,.105,.002,.035,.047)],
             BOOT,[F,F,F,F,mix(F,LL,.15),mix(F,LL,.3)])
         leg([(.015,.105,-.069,.055,.140),(.030,.105,-.069,.058,.143)],SOLE,F)
-        if detail>.6:
-            for n in range(3):
-                yy=-.062-n*.018
-                leg([(.089-n*.004,.105,yy,.026,.003),(.092-n*.004,.105,yy,.026,.003)],WHITE,F)
+        # Bind the toe box and forefoot plate to the metatarsal hinge for toe-off.
+        for index in range(len(s.verts)-1, -1, -1):
+            x,y,z = s.verts[index]
+            if s.weights[index].get(F,0) != 1 or y > -.09:
+                continue
+            toe = min(1,(-y-.09)/.10)
+            s.weights[index] = mix(F,T,toe)
+        if detail > .6:
+            # Molded studs with a forefoot row plus two heel studs.
+            for y in (.028,-.109,-.161):
+                for lateral in (-.027,.027):
+                    stud = T if y < -.14 else F
+                    s.loft([(sign*(.105+lateral),y,.004,.006,.008),
+                            (sign*(.105+lateral),y,.020,.010,.012)],SOLE,stud,6)
+            # A crossing lace panel wraps the sloping vamp above a contrasting tongue.
+            def vamp(x, y):
+                return s.v((sign*(.105+x),y,.102+(y+.046)*.36-.08*abs(x)),F)
+            def strip(x1,y1,x2,y2,half,tile):
+                points = [vamp(x1,y1-half),vamp(x2,y2-half),vamp(x2,y2+half),vamp(x1,y1+half)]
+                s.f(points if sign*(x2-x1)>0 else points[::-1],tile)
+            for n in range(4):
+                y = -.060 - n * .014
+                strip(-.025,y,.025,y+.008,.0019,WHITE)
+                strip(-.025,y+.008,.025,y,.0019,WHITE)
         hole=armholes[sign]
         previous=[v for v,a in hole]
         for x,z,ry,rz,weight,tile in [
@@ -250,6 +297,12 @@ def body(detail, name):
         feature([(1.612,.08,-.003,.003,.005),(1.622,.085,-.004,.013,.013),(1.648,.088,.001,.014,.020),
                  (1.669,.085,.004,.012,.015),(1.675,.081,.004,.006,.007)],SKIN)
         feature([(1.63,.096,-.007,.003,.004),(1.644,.099,-.004,.003,.011),(1.657,.097,0,.003,.005)],EAR)
+        # Alar wings and the nostril aperture meet the bridge at the philtrum.
+        feature([(1.618,.011,-.100,.005,.004),(1.622,.014,-.104,.008,.008),
+                 (1.628,.011,-.102,.007,.006),(1.633,.009,-.098,.004,.003)],SKIN)
+        if detail > .6:
+            feature([(1.619,.012,-.108,.002,.001),(1.621,.013,-.110,.004,.002),
+                     (1.623,.013,-.109,.003,.001)],EAR,8)
         # Eyelids wrap the eye around the skull at the temple. The visible sclera
         # tapers to a corner on both sides and carries a rounded iris and a pupil.
         def eye_vertex(dx, dz, extra_depth=0):
@@ -303,6 +356,7 @@ def body(detail, name):
     basis = obj.shape_key_add(name="Basis")
     jaw = obj.shape_key_add(name="BroadJaw")
     cheeks = obj.shape_key_add(name="Cheekbones")
+    bridge = obj.shape_key_add(name="NasalBridge")
     for i, weights in enumerate(s.weights):
         if "Head" not in weights:
             continue
@@ -310,14 +364,18 @@ def body(detail, name):
         # Keep the ear, eye and lip meshes aligned with the facial surface.
         jaw_falloff = max(0, 1 - abs(z - 1.581) / .068)
         cheek_falloff = max(0, 1 - abs(z - 1.632) / .043) * min(1, abs(x) / .044)
+        if y < -.080:
+            influence = math.exp(-((z-1.636)/.029)**2 - (x/.021)**2)
+            bridge.data[i].co.y -= .012 * influence
+            bridge.data[i].co.x += .13*x*influence
         jaw.data[i].co.x += x * .17 * jaw_falloff
         cheeks.data[i].co.x += x * .105 * cheek_falloff
         if y < 0:
             cheeks.data[i].co.y -= .007 * cheek_falloff
     return obj
 
-def hairstyle(index):
-    s=Surface("HairStyle"+str(index),1)
+def hairstyle(index, distant=False):
+    s=Surface(("HairFar" if distant else "HairStyle")+str(index),.34 if distant else 1)
     # Hair follows the skull with a separate fitted hairline, sideburn, and crown.
     # Offset each ring along a different growth direction for each of the four cuts.
     rows=[(1.637,.090,.094),(1.658,.092,.099),(1.693,.095,.103),
@@ -339,7 +397,15 @@ def hairstyle(index):
         elif index==2: ripple=.0036*math.cos(18*a-4*t)*math.cos(2*math.pi*t)
         else: ripple=.0021*math.cos(12*a+t*(4 if index==1 else -5))
         dx=(.009 if index==1 else -.007 if index==3 else 0)*t*t
-        crown=(.013 if index==1 else .011 if index==2 else .008 if index==3 else 0)*t
+        # Flat crop, forward quiff, rounded coils, and side-part pompadour.
+        crown = (0,.031,.026,.019)[index]*t
+        if index == 1:
+            dx += .013*front*t
+            crown += .016*front*t
+        if index == 2:
+            ripple += .0055*math.sin(a*11 + 1.7*i)*math.sin(t*math.pi)
+        if index == 3:
+            crown += .016*max(0, -math.cos(a))*math.sin(math.pi*t)
         x=(rx+ripple)*math.cos(a)+dx
         y=.004 + (ry+ripple)*math.sin(a)
         return x,y,z+seam+crown
@@ -347,6 +413,7 @@ def hairstyle(index):
            lambda i,a,p:scalp_point(i,a))
     # Individual tapered locks follow the crown. They share the character atlas and
     # deform with the rest of the hairstyle, adding detail with a single material.
+    if distant: return s.complete()
     nlocks=18 if index==2 else 14
     for lock in range(nlocks):
         start=1+lock%3
@@ -366,9 +433,28 @@ def hairstyle(index):
             previous=pair
     return s.complete()
 
+def keeper_gloves():
+    s=Surface("KeeperGloves",1)
+    for sign,side in ((1,"Left"),(-1,"Right")):
+        hand=side+"Hand"
+        # The glove covers the fingertips with four latex stalls and a curved thumb.
+        s.arm([(.682,-.011,1.445,.031,.025),(.714,-.015,1.445,.036,.027)],TRIM,hand,sign)
+        s.arm([(.704,-.014,1.445,.035,.027),(.747,-.018,1.445,.049,.032),
+               (.785,-.018,1.445,.047,.025)],WHITE,hand,sign)
+        for i,end in enumerate((.855,.865,.858,.841)):
+            y=-.045+i*.018
+            s.arm([(.772,y,1.445,.014,.021),(.81,y+(i-1.5)*.001,1.445,.013,.018),
+                   (end,y+(i-1.5)*.003,1.439,.010,.011)],WHITE,hand,sign,8)
+        s.arm([(.724,-.035,1.443,.018,.021),(.753,-.062,1.439,.019,.020),
+               (.789,-.076,1.434,.012,.013)],WHITE,hand,sign,8)
+    return s.complete()
+
+keeper_gloves()
 body(1,"AthleteNear")
 body(.46,"AthleteFar")
-for style in range(4): hairstyle(style)
+for style in range(4):
+    hairstyle(style)
+    hairstyle(style, distant=True)
 bpy.ops.object.select_all(action='SELECT')
 for obj in bpy.context.selected_objects:
     if obj.type=='MESH':
